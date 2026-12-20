@@ -1,5 +1,9 @@
 # Wiki-Record
 
+<p align="center">
+  <img src="data/wiki-record.svg" alt="Wiki-Record Logo" width="120">
+</p>
+
 **Professional recording. Minimal resources. Native Linux experience.**
 
 A small native screen recorder and screenshot tool: C++17, GTK3, GStreamer. No Electron, no Java, no browser engine.
