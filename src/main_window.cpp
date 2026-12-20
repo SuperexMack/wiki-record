@@ -1,0 +1,641 @@
+#include "main_window.h"
+#include "region_selector.h"
+#include "screenshot.h"
+#include <glib/gstdio.h>
+#include <algorithm>
+#include <cstdio>
+
+namespace wr {
+
+namespace {
+
+const char* kCss = R"CSS(
+window.wr, .wr { background: #0f1012; color: #e6e6e8; font-family: "Inter", "Cantarell", "Noto Sans", sans-serif; font-size: 13px; }
+headerbar.wr { background: #0f1012; border-bottom: 1px solid #1f2024; box-shadow: none; min-height: 44px; }
+headerbar.wr .title { color: #e6e6e8; font-weight: 600; }
+.wr stackswitcher button { background: transparent; border: none; box-shadow: none; color: #8b8d94; border-radius: 6px; padding: 4px 12px; min-height: 0; }
+.wr stackswitcher button:checked { background: #1d1e22; color: #e6e6e8; }
+.wr .card { background: #15161a; border: 1px solid #23252a; border-radius: 10px; padding: 14px; }
+.wr .timer { font-size: 44px; font-weight: 300; font-feature-settings: "tnum"; letter-spacing: 1px; }
+.wr .muted { color: #8b8d94; }
+.wr .section { color: #8b8d94; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+.wr .dot { color: #4a4c53; font-size: 14px; }
+.wr .dot.rec { color: #e5484d; }
+.wr .dot.paused { color: #f5a524; }
+.wr .error { color: #ff6b70; }
+.wr button { background: #1d1e22; color: #e6e6e8; border: 1px solid #2a2c32; border-radius: 8px; box-shadow: none; text-shadow: none; padding: 8px 14px; background-image: none; }
+.wr button:hover { background: #25262b; }
+.wr button:disabled { color: #55575e; background: #15161a; border-color: #1f2024; }
+.wr button.primary { background: #5e6ad2; border-color: #5e6ad2; color: #fff; font-weight: 600; }
+.wr button.primary:hover { background: #6e7ae0; }
+.wr button.primary:disabled { background: #2a2d4a; border-color: #2a2d4a; color: #6b6f99; }
+.wr button.danger { background: #e5484d; border-color: #e5484d; color: #fff; font-weight: 600; }
+.wr button.danger:disabled { background: #2b1b1d; border-color: #2b1b1d; color: #75484a; }
+.wr combobox button, .wr combobox button.combo { padding: 5px 10px; }
+.wr list, .wr row { background: transparent; }
+.wr row { border-radius: 8px; padding: 8px 10px; }
+.wr row:hover { background: #1a1b1f; }
+.wr entry { background: #15161a; border: 1px solid #2a2c32; color: #e6e6e8; border-radius: 8px; }
+.wr scrolledwindow { background: transparent; }
+.wr switch { background: #2a2c32; border: 1px solid #33353b; border-radius: 12px; color: transparent; }
+.wr switch:checked { background: #5e6ad2; border-color: #5e6ad2; }
+.wr switch slider { background: #e6e6e8; border: none; border-radius: 10px; }
+.seltoolbar { background: #15161a; border: 1px solid #2a2c32; border-radius: 10px; padding: 8px 10px; }
+.wr togglebutton, .wr radiobutton { color: #e6e6e8; }
+.wr togglebutton:checked { background: #3a2a2b; border-color: #e5484d; color: #ff8a8e; }
+)CSS";
+
+std::string human_size(goffset n) {
+  char buf[32];
+  if (n >= (1 << 30)) std::snprintf(buf, sizeof buf, "%.1f GB", n / double(1 << 30));
+  else if (n >= (1 << 20)) std::snprintf(buf, sizeof buf, "%.1f MB", n / double(1 << 20));
+  else std::snprintf(buf, sizeof buf, "%.0f KB", n / 1024.0);
+  return buf;
+}
+
+GtkWidget* css_label(const char* text, const char* cls, float xalign = 0.0f) {
+  GtkWidget* l = gtk_label_new(text);
+  gtk_style_context_add_class(gtk_widget_get_style_context(l), cls);
+  gtk_label_set_xalign(GTK_LABEL(l), xalign);
+  return l;
+}
+
+void add_class(GtkWidget* w, const char* cls) {
+  gtk_style_context_add_class(gtk_widget_get_style_context(w), cls);
+}
+
+GtkWidget* labeled_row(const char* label, GtkWidget* control) {
+  GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  GtkWidget* l = gtk_label_new(label);
+  gtk_label_set_xalign(GTK_LABEL(l), 0);
+  gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(row), control, FALSE, FALSE, 0);
+  return row;
+}
+
+}  // namespace
+
+#define ON_CLICK(w, body) \
+  g_signal_connect(w, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) { auto* self = static_cast<MainWindow*>(d); (void)self; body; }), this)
+#define ON_CHANGED(w, body) \
+  g_signal_connect(w, "changed", G_CALLBACK(+[](GtkWidget* widget, gpointer d) { auto* self = static_cast<MainWindow*>(d); (void)self; (void)widget; body; }), this)
+
+MainWindow::MainWindow(GtkApplication* app) : app_(app) {
+  cfg_ = Config::load();
+  build_ui();
+  recorder_.on_state = [this](RecState st) { if (tray_) tray_->set_state(st); refresh_ui(); };
+  recorder_.on_error = [this](const std::string& e) {
+    set_status("Recording failed: " + e, true);
+    gtk_window_present(GTK_WINDOW(win_));
+    if (quit_after_) g_application_quit(G_APPLICATION(app_));
+  };
+  recorder_.on_finished = [this](const std::string& p) {
+    gchar* b = g_path_get_basename(p.c_str());
+    set_status(std::string("Saved ") + b);
+    g_free(b);
+    refresh_library();
+    if (quit_after_) g_application_quit(G_APPLICATION(app_));
+  };
+
+  // Tray (optional) and in-window / global shortcuts.
+  tray_ = std::make_unique<Tray>();
+  tray_->on_action = [this](const char* a) { g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr); };
+  const char* s_acc[] = {"<Ctrl><Alt>s", nullptr}; const char* r_acc[] = {"<Ctrl><Alt>r", nullptr};
+  const char* p_acc[] = {"<Ctrl><Alt>p", nullptr}; const char* q_acc[] = {"<Ctrl><Alt>q", nullptr};
+  gtk_application_set_accels_for_action(app_, "app.screenshot-region", s_acc);
+  gtk_application_set_accels_for_action(app_, "app.show", r_acc);
+  gtk_application_set_accels_for_action(app_, "app.pause-toggle", p_acc);
+  gtk_application_set_accels_for_action(app_, "app.stop", q_acc);
+  bool global = shortcuts_.install([this](const char* a) {
+    g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr);
+  });
+  if (!global) g_message("Global shortcuts unavailable (Wayland or key combo in use); in-window shortcuts only.");
+  refresh_ui();
+  tick_id_ = g_timeout_add(200, [](gpointer d) -> gboolean {
+    return static_cast<MainWindow*>(d)->tick() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+  }, this);
+}
+
+void MainWindow::present() { gtk_window_present(GTK_WINDOW(win_)); }
+
+void MainWindow::apply_css() {
+  GtkCssProvider* p = gtk_css_provider_new();
+  gtk_css_provider_load_from_data(p, kCss, -1, nullptr);
+  gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+                                            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_object_unref(p);
+  g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, nullptr);
+}
+
+void MainWindow::build_ui() {
+  apply_css();
+  win_ = gtk_application_window_new(app_);
+  gtk_window_set_title(GTK_WINDOW(win_), "Wiki-Record");
+  gtk_window_set_default_size(GTK_WINDOW(win_), 420, 600);
+  add_class(win_, "wr");
+
+  stack_ = gtk_stack_new();
+  gtk_stack_add_titled(GTK_STACK(stack_), build_record_page(), "record", "Record");
+  gtk_stack_add_titled(GTK_STACK(stack_), build_library_page(), "library", "Recent");
+  gtk_stack_add_titled(GTK_STACK(stack_), build_settings_page(), "settings", "Settings");
+  g_signal_connect(stack_, "notify::visible-child-name",
+                   G_CALLBACK(+[](GObject*, GParamSpec*, gpointer d) {
+                     static_cast<MainWindow*>(d)->refresh_library();
+                   }), this);
+
+  GtkWidget* header = gtk_header_bar_new();
+  add_class(header, "wr");
+  gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
+  GtkWidget* sw = gtk_stack_switcher_new();
+  gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(sw), GTK_STACK(stack_));
+  gtk_header_bar_set_custom_title(GTK_HEADER_BAR(header), sw);
+  gtk_window_set_titlebar(GTK_WINDOW(win_), header);
+
+  gtk_container_add(GTK_CONTAINER(win_), stack_);
+  g_signal_connect(win_, "delete-event", G_CALLBACK(+[](GtkWidget* w, GdkEvent*, gpointer d) -> gboolean {
+    auto* self = static_cast<MainWindow*>(d);
+    bool tray = self->tray_ && self->tray_->available();
+    bool busy = self->recorder_.state() != RecState::Idle;
+    if (tray && (busy || self->cfg_.minimize_to_tray)) { gtk_widget_hide(w); return TRUE; }
+    if (busy) { gtk_window_iconify(GTK_WINDOW(w)); return TRUE; }   // never kill a recording by closing the window
+    self->quit_app();
+    return TRUE;
+  }), this);
+  gtk_widget_show_all(win_);
+}
+
+GtkWidget* MainWindow::build_record_page() {
+  GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+  gtk_container_set_border_width(GTK_CONTAINER(page), 20);
+
+  GtkWidget* srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  dot_ = css_label("●", "dot");
+  status_ = css_label("Ready", "muted");
+  gtk_box_pack_start(GTK_BOX(srow), dot_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(srow), status_, TRUE, TRUE, 0);
+  gtk_label_set_ellipsize(GTK_LABEL(status_), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start(GTK_BOX(page), srow, FALSE, FALSE, 0);
+
+  timer_ = css_label("00:00:00", "timer", 0.5f);
+  gtk_widget_set_margin_top(timer_, 8);
+  gtk_widget_set_margin_bottom(timer_, 8);
+  gtk_box_pack_start(GTK_BOX(page), timer_, FALSE, FALSE, 0);
+
+  GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  add_class(card, "card");
+  gtk_box_pack_start(GTK_BOX(card), css_label("CAPTURE", "section"), FALSE, FALSE, 0);
+  display_combo_ = gtk_combo_box_text_new();
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Display", display_combo_), FALSE, FALSE, 0);
+  refresh_displays();
+
+  GtkWidget* modes = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  area_full_ = gtk_radio_button_new_with_label(nullptr, "Full screen");
+  area_region_ = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(area_full_), "Region");
+  gtk_box_pack_start(GTK_BOX(modes), area_full_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(modes), area_region_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Area", modes), FALSE, FALSE, 0);
+  region_btn_ = gtk_button_new_with_label("Select region…");
+  region_label_ = css_label("No region selected", "muted");
+  GtkWidget* rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_box_pack_start(GTK_BOX(rrow), region_label_, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(rrow), region_btn_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), rrow, FALSE, FALSE, 0);
+  ON_CLICK(region_btn_, self->choose_region(false));
+  g_signal_connect(area_region_, "toggled", G_CALLBACK(+[](GtkToggleButton*, gpointer d) {
+    static_cast<MainWindow*>(d)->refresh_ui();
+  }), this);
+  gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
+
+  GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  add_class(acard, "card");
+  gtk_box_pack_start(GTK_BOX(acard), css_label("AUDIO", "section"), FALSE, FALSE, 0);
+  auto audio_row = [&](const char* label, GtkWidget** sw, GtkWidget** mute) {
+    *sw = gtk_switch_new();
+    gtk_widget_set_valign(*sw, GTK_ALIGN_CENTER);
+    *mute = gtk_toggle_button_new_with_label("Mute");
+    GtkWidget* right = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(right), *mute, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), *sw, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(acard), labeled_row(label, right), FALSE, FALSE, 0);
+  };
+  audio_row("Microphone", &mic_switch_, &mic_mute_);
+  audio_row("System audio", &sys_switch_, &sys_mute_);
+  gtk_switch_set_active(GTK_SWITCH(mic_switch_), cfg_.mic);
+  gtk_switch_set_active(GTK_SWITCH(sys_switch_), cfg_.system_audio);
+  g_signal_connect(mic_switch_, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.mic = gtk_switch_get_active(GTK_SWITCH(o)); self->cfg_.save(); self->refresh_ui();
+  }), this);
+  g_signal_connect(sys_switch_, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.system_audio = gtk_switch_get_active(GTK_SWITCH(o)); self->cfg_.save(); self->refresh_ui();
+  }), this);
+  g_signal_connect(mic_mute_, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+    static_cast<MainWindow*>(d)->recorder_.set_mic_muted(gtk_toggle_button_get_active(b));
+  }), this);
+  g_signal_connect(sys_mute_, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
+    static_cast<MainWindow*>(d)->recorder_.set_system_muted(gtk_toggle_button_get_active(b));
+  }), this);
+  gtk_box_pack_start(GTK_BOX(page), acard, FALSE, FALSE, 0);
+
+  GtkWidget* shots = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_set_homogeneous(GTK_BOX(shots), TRUE);
+  shot_full_ = gtk_button_new_with_label("Screenshot");
+  shot_region_ = gtk_button_new_with_label("Screenshot region…");
+  ON_CLICK(shot_full_, self->screenshot(Rect{}));
+  ON_CLICK(shot_region_, self->choose_region(true));
+  gtk_box_pack_start(GTK_BOX(shots), shot_full_, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(shots), shot_region_, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(page), shots, FALSE, FALSE, 0);
+
+  GtkWidget* ctl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_set_homogeneous(GTK_BOX(ctl), TRUE);
+  start_btn_ = gtk_button_new_with_label("Start recording");
+  add_class(start_btn_, "primary");
+  pause_btn_ = gtk_button_new_with_label("Pause");
+  stop_btn_ = gtk_button_new_with_label("Stop");
+  add_class(stop_btn_, "danger");
+  ON_CLICK(start_btn_, self->start_recording());
+  ON_CLICK(pause_btn_, self->toggle_pause());
+  ON_CLICK(stop_btn_, self->stop_recording());
+  gtk_box_pack_start(GTK_BOX(ctl), start_btn_, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(ctl), pause_btn_, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(ctl), stop_btn_, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(page), ctl, FALSE, FALSE, 0);
+
+  hint_ = css_label("", "muted");
+  gtk_label_set_ellipsize(GTK_LABEL(hint_), PANGO_ELLIPSIZE_MIDDLE);
+  gtk_box_pack_end(GTK_BOX(page), hint_, FALSE, FALSE, 0);
+  return page;
+}
+
+GtkWidget* MainWindow::build_library_page() {
+  GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  gtk_container_set_border_width(GTK_CONTAINER(page), 16);
+  GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  library_list_ = gtk_list_box_new();
+  gtk_list_box_set_selection_mode(GTK_LIST_BOX(library_list_), GTK_SELECTION_NONE);
+  gtk_container_add(GTK_CONTAINER(sc), library_list_);
+  g_signal_connect(library_list_, "row-activated",
+                   G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, gpointer) {
+                     auto* path = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "path"));
+                     if (!path) return;
+                     gchar* uri = g_filename_to_uri(path, nullptr, nullptr);
+                     if (uri) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
+                   }), nullptr);
+  gtk_box_pack_start(GTK_BOX(page), sc, TRUE, TRUE, 0);
+  GtkWidget* open = gtk_button_new_with_label("Open folder");
+  ON_CLICK(open, {
+    g_mkdir_with_parents(self->cfg_.output_dir.c_str(), 0755);
+    gchar* uri = g_filename_to_uri(self->cfg_.output_dir.c_str(), nullptr, nullptr);
+    if (uri) { g_app_info_launch_default_for_uri(uri, nullptr, nullptr); g_free(uri); }
+  });
+  gtk_box_pack_start(GTK_BOX(page), open, FALSE, FALSE, 0);
+  refresh_library();
+  return page;
+}
+
+GtkWidget* MainWindow::build_settings_page() {
+  GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+  gtk_container_set_border_width(GTK_CONTAINER(page), 20);
+
+  GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  add_class(card, "card");
+  gtk_box_pack_start(GTK_BOX(card), css_label("VIDEO", "section"), FALSE, FALSE, 0);
+
+  GtkWidget* fps = gtk_combo_box_text_new();
+  for (const char* f : {"15", "24", "30", "60"}) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(fps), f, f);
+  gtk_combo_box_set_active_id(GTK_COMBO_BOX(fps), std::to_string(cfg_.fps).c_str());
+  if (gtk_combo_box_get_active(GTK_COMBO_BOX(fps)) < 0) gtk_combo_box_set_active_id(GTK_COMBO_BOX(fps), "30");
+  ON_CHANGED(fps, {
+    const gchar* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget));
+    if (id) { self->cfg_.fps = atoi(id); self->cfg_.save(); }
+  });
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Frame rate (FPS)", fps), FALSE, FALSE, 0);
+
+  GtkWidget* q = gtk_combo_box_text_new();
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(q), "0", "Low (small files)");
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(q), "1", "Medium");
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(q), "2", "High");
+  gtk_combo_box_set_active(GTK_COMBO_BOX(q), cfg_.quality);
+  ON_CHANGED(q, {
+    int i = gtk_combo_box_get_active(GTK_COMBO_BOX(widget));
+    if (i >= 0) { self->cfg_.quality = i; self->cfg_.save(); }
+  });
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Quality", q), FALSE, FALSE, 0);
+
+  GtkWidget* fmt = gtk_combo_box_text_new();
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(fmt), "mp4", "MP4");
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(fmt), "mkv", "MKV (crash-safe)");
+  gtk_combo_box_set_active_id(GTK_COMBO_BOX(fmt), cfg_.format.c_str());
+  ON_CHANGED(fmt, {
+    const gchar* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget));
+    if (id) { self->cfg_.format = id; self->cfg_.save(); }
+  });
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Format", fmt), FALSE, FALSE, 0);
+
+  GtkWidget* cur = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(cur), cfg_.show_cursor);
+  g_signal_connect(cur, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.show_cursor = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+  }), this);
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Show mouse cursor", cur), FALSE, FALSE, 0);
+
+  GtkWidget* tray_sw = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(tray_sw), cfg_.minimize_to_tray);
+  g_signal_connect(tray_sw, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.minimize_to_tray = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+  }), this);
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Close to tray", tray_sw), FALSE, FALSE, 0);
+
+  GtkWidget* folder = gtk_file_chooser_button_new("Choose output folder", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+  g_mkdir_with_parents(cfg_.output_dir.c_str(), 0755);
+  gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(folder), cfg_.output_dir.c_str());
+  g_signal_connect(folder, "selection-changed", G_CALLBACK(+[](GtkFileChooser* c, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    gchar* f = gtk_file_chooser_get_filename(c);
+    if (f) { self->cfg_.output_dir = f; self->cfg_.save(); g_free(f); self->refresh_ui(); }
+  }), this);
+  gtk_box_pack_start(GTK_BOX(card), labeled_row("Save to", folder), FALSE, FALSE, 0);
+
+  gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
+
+  GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  add_class(acard, "card");
+  gtk_box_pack_start(GTK_BOX(acard), css_label("AUDIO DEVICES", "section"), FALSE, FALSE, 0);
+  mic_combo_ = gtk_combo_box_text_new();
+  sys_combo_ = gtk_combo_box_text_new();
+  gtk_widget_set_size_request(mic_combo_, 210, -1);
+  gtk_widget_set_size_request(sys_combo_, 210, -1);
+  gtk_box_pack_start(GTK_BOX(acard), labeled_row("Microphone", mic_combo_), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(acard), labeled_row("System audio", sys_combo_), FALSE, FALSE, 0);
+  ON_CHANGED(mic_combo_, {
+    const gchar* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget));
+    if (id) { self->cfg_.mic_device = id; self->cfg_.save(); }
+  });
+  ON_CHANGED(sys_combo_, {
+    const gchar* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget));
+    if (id) { self->cfg_.system_device = id; self->cfg_.save(); }
+  });
+  GtkWidget* rescan = gtk_button_new_with_label("Rescan devices");
+  ON_CLICK(rescan, { self->refresh_audio_devices(); self->refresh_ui(); });
+  gtk_box_pack_start(GTK_BOX(acard), rescan, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(page), acard, FALSE, FALSE, 0);
+  refresh_audio_devices();
+  return page;
+}
+
+void MainWindow::refresh_audio_devices() {
+  mic_devs_.clear(); sys_devs_.clear();
+  audio_ok_ = list_audio_sources(mic_devs_, sys_devs_);
+  auto fill = [&](GtkWidget* combo, const std::vector<AudioDevice>& devs, const char* dflt, const std::string& sel) {
+    g_signal_handlers_block_matched(combo, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
+    gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(combo));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "", dflt);
+    for (auto& d : devs) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), d.name.c_str(), d.description.c_str());
+    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), sel.c_str())) gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
+    g_signal_handlers_unblock_matched(combo, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
+  };
+  fill(mic_combo_, mic_devs_, "System default", cfg_.mic_device);
+  fill(sys_combo_, sys_devs_, "Default output (monitor)", cfg_.system_device);
+}
+
+int MainWindow::selected_monitor() const {
+  int i = gtk_combo_box_get_active(GTK_COMBO_BOX(display_combo_));
+  return (i >= 0 && i < (int)monitors_.size()) ? i : 0;
+}
+
+Rect MainWindow::to_capture(const Rect& r, int sf) const {
+  if (session_is_wayland()) return r;       // portal path works in logical coordinates
+  return Rect{r.x * sf, r.y * sf, r.w * sf, r.h * sf};
+}
+
+void MainWindow::update_region_label() {
+  if (!region_.valid()) { gtk_label_set_text(GTK_LABEL(region_label_), "No region selected"); return; }
+  gchar* t = g_strdup_printf("%d × %d at %d, %d", region_.w, region_.h, region_.x, region_.y);
+  gtk_label_set_text(GTK_LABEL(region_label_), t);
+  g_free(t);
+}
+
+void MainWindow::choose_region(bool for_screenshot) {
+  if (recorder_.state() != RecState::Idle && !for_screenshot) return;
+  int mon = selected_monitor();
+  gtk_widget_hide(win_);
+  Rect initial = (region_.valid() && region_monitor_ == mon) ? region_ : Rect{};
+  RegionSelector::run(mon, for_screenshot ? "Screenshot area" : "Recording area",
+                      for_screenshot ? "Capture" : "Use this region", initial,
+                      [this, for_screenshot, mon](bool ok, Rect r) {
+    if (!for_screenshot) {
+      // Selecting a region NEVER starts recording; it only stores the area.
+      if (ok) { region_ = r; region_monitor_ = mon; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(area_region_), TRUE); }
+      update_region_label();
+      gtk_widget_show(win_);
+      refresh_ui();
+    } else if (ok) {
+      region_monitor_ = mon;
+      screenshot(r);
+    } else {
+      gtk_widget_show(win_);
+    }
+  });
+}
+
+void MainWindow::screenshot(const Rect& logical_area) {
+  int mon = selected_monitor();
+  Rect area = logical_area, m = monitors_.empty() ? Rect{} : monitors_[mon];
+  int sf = scales_.empty() ? 1 : scales_[mon];
+  gtk_widget_hide(win_);          // keep Wiki-Record itself out of the picture
+  struct Job { MainWindow* self; Rect m, a; int sf; };
+  auto* job = new Job{this, m, area, sf};
+  g_timeout_add(350, [](gpointer d) -> gboolean {
+    auto* j = static_cast<Job*>(d);
+    MainWindow* self = j->self;
+    std::string path = self->next_output_path("png"), err;
+    bool ok = take_screenshot(self->to_capture(j->m, j->sf), j->a.valid() ? self->to_capture(j->a, j->sf) : Rect{},
+                              self->cfg_.show_cursor, path, err);
+    gtk_widget_show(self->win_);
+    if (ok) {
+      gchar* b = g_path_get_basename(path.c_str());
+      self->set_status(std::string("Screenshot saved: ") + b);
+      g_free(b);
+      self->refresh_library();
+    } else self->set_status("Screenshot failed: " + err, true);
+    delete j;
+    return G_SOURCE_REMOVE;
+  }, job);
+}
+
+void MainWindow::refresh_displays() {
+  monitors_.clear();
+  scales_.clear();
+  gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(display_combo_));
+  GdkDisplay* d = gdk_display_get_default();
+  int n = gdk_display_get_n_monitors(d);
+  for (int i = 0; i < n; ++i) {
+    GdkMonitor* m = gdk_display_get_monitor(d, i);
+    GdkRectangle g;
+    gdk_monitor_get_geometry(m, &g);
+    int sf = gdk_monitor_get_scale_factor(m);
+    monitors_.push_back({g.x, g.y, g.width, g.height});   // logical coordinates
+    scales_.push_back(sf);
+    const char* model = gdk_monitor_get_model(m);
+    gchar* label = g_strdup_printf("Display %d%s%s — %d×%d", i + 1, model ? " · " : "", model ? model : "",
+                                   g.width * sf, g.height * sf);
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(display_combo_), label);
+    g_free(label);
+  }
+  gtk_combo_box_set_active(GTK_COMBO_BOX(display_combo_), 0);
+  gtk_widget_set_sensitive(display_combo_, !session_is_wayland());
+}
+
+std::string MainWindow::next_output_path(const char* ext) const {
+  GDateTime* now = g_date_time_new_now_local();
+  gchar* ts = g_date_time_format(now, "%Y%m%d-%H%M%S");
+  gchar* name = g_strdup_printf("wiki-record-%s.%s", ts, ext);
+  gchar* full = g_build_filename(cfg_.output_dir.c_str(), name, nullptr);
+  std::string s = full;
+  g_free(full); g_free(name); g_free(ts);
+  g_date_time_unref(now);
+  return s;
+}
+
+void MainWindow::set_status(const std::string& text, bool error) {
+  gtk_label_set_text(GTK_LABEL(status_), text.c_str());
+  GtkStyleContext* c = gtk_widget_get_style_context(status_);
+  if (error) { gtk_style_context_add_class(c, "error"); gtk_style_context_remove_class(c, "muted"); }
+  else { gtk_style_context_remove_class(c, "error"); gtk_style_context_add_class(c, "muted"); }
+}
+
+void MainWindow::refresh_ui() {
+  RecState s = recorder_.state();
+  bool idle = s == RecState::Idle;
+  gtk_widget_set_sensitive(start_btn_, idle);
+  gtk_widget_set_sensitive(pause_btn_, s == RecState::Recording || s == RecState::Paused);
+  gtk_widget_set_sensitive(stop_btn_, s == RecState::Recording || s == RecState::Paused);
+  gtk_widget_set_sensitive(display_combo_, idle && !session_is_wayland());
+  bool region_mode = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_region_));
+  gtk_widget_set_sensitive(area_full_, idle);
+  gtk_widget_set_sensitive(area_region_, idle);
+  gtk_widget_set_sensitive(region_btn_, idle && region_mode);
+  gtk_widget_set_sensitive(shot_full_, idle);
+  gtk_widget_set_sensitive(shot_region_, idle);
+  gtk_widget_set_sensitive(mic_switch_, idle && audio_ok_);
+  gtk_widget_set_sensitive(sys_switch_, idle && audio_ok_);
+  bool live = s == RecState::Recording || s == RecState::Paused;
+  gtk_widget_set_sensitive(mic_mute_, live && cfg_.mic && audio_ok_);
+  gtk_widget_set_sensitive(sys_mute_, live && cfg_.system_audio && audio_ok_);
+  if (!audio_ok_) {
+    gtk_widget_set_tooltip_text(mic_switch_, "No PulseAudio/PipeWire sound server found (is pactl installed?)");
+    gtk_widget_set_tooltip_text(sys_switch_, "No PulseAudio/PipeWire sound server found (is pactl installed?)");
+  }
+  gtk_button_set_label(GTK_BUTTON(pause_btn_), s == RecState::Paused ? "Resume" : "Pause");
+  GtkStyleContext* dc = gtk_widget_get_style_context(dot_);
+  gtk_style_context_remove_class(dc, "rec");
+  gtk_style_context_remove_class(dc, "paused");
+  if (s == RecState::Recording) { gtk_style_context_add_class(dc, "rec"); set_status("Recording"); }
+  else if (s == RecState::Paused) { gtk_style_context_add_class(dc, "paused"); set_status("Paused"); }
+  else if (s == RecState::Stopping) set_status("Saving…");
+  gchar* h = g_strdup_printf("%s · %d FPS · %s", cfg_.output_dir.c_str(), cfg_.fps, cfg_.format == "mp4" ? "MP4" : "MKV");
+  gtk_label_set_text(GTK_LABEL(hint_), h);
+  g_free(h);
+}
+
+bool MainWindow::tick() {
+  int t = int(recorder_.elapsed());
+  gchar* s = g_strdup_printf("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
+  gtk_label_set_text(GTK_LABEL(timer_), s);
+  g_free(s);
+  return true;
+}
+
+void MainWindow::start_recording() {
+  if (recorder_.state() != RecState::Idle) return;
+  RecordOptions o;
+  o.fps = cfg_.fps;
+  o.quality = cfg_.quality;
+  o.format = cfg_.format;
+  o.show_cursor = cfg_.show_cursor;
+  o.path = next_output_path(cfg_.format.c_str());
+  int idx = selected_monitor();
+  int sf = scales_.empty() ? 1 : scales_[idx];
+  if (!monitors_.empty()) o.monitor = to_capture(monitors_[idx], sf);
+  if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_region_))) {
+    if (!region_.valid()) { set_status("Select a region first, or switch to Full screen", true); return; }
+    int rsf = scales_.empty() ? 1 : scales_[std::min<int>(region_monitor_, scales_.size() - 1)];
+    o.area = to_capture(region_, rsf);
+  }
+  o.mic = cfg_.mic && audio_ok_;
+  o.mic_device = cfg_.mic_device;
+  o.system_audio = cfg_.system_audio && audio_ok_;
+  o.system_device = cfg_.system_device.empty() ? default_system_name() : cfg_.system_device;
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mic_mute_), FALSE);
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sys_mute_), FALSE);
+  std::string err;
+  set_status("Starting…");
+  if (!recorder_.start(o, err)) {
+    set_status(err, true);
+    refresh_ui();
+    return;
+  }
+  gtk_window_iconify(GTK_WINDOW(win_));   // keep the controls out of the recording
+}
+
+void MainWindow::quit_app() {
+  if (recorder_.state() == RecState::Idle) { g_application_quit(G_APPLICATION(app_)); return; }
+  quit_after_ = true;            // finalize the file first, then quit
+  recorder_.stop();
+}
+
+void MainWindow::toggle_pause() {
+  if (recorder_.state() == RecState::Recording) recorder_.pause();
+  else if (recorder_.state() == RecState::Paused) recorder_.resume();
+}
+
+void MainWindow::stop_recording() { recorder_.stop(); }
+
+void MainWindow::refresh_library() {
+  if (!library_list_) return;
+  gtk_container_foreach(GTK_CONTAINER(library_list_), [](GtkWidget* w, gpointer) { gtk_widget_destroy(w); }, nullptr);
+  struct Item { std::string path, name; gint64 mtime; goffset size; };
+  std::vector<Item> items;
+  GDir* dir = g_dir_open(cfg_.output_dir.c_str(), 0, nullptr);
+  if (dir) {
+    while (const gchar* n = g_dir_read_name(dir)) {
+      if (!g_str_has_suffix(n, ".mp4") && !g_str_has_suffix(n, ".mkv") && !g_str_has_suffix(n, ".png")) continue;
+      gchar* full = g_build_filename(cfg_.output_dir.c_str(), n, nullptr);
+      GStatBuf st;
+      if (g_stat(full, &st) == 0) items.push_back({full, n, (gint64)st.st_mtime, (goffset)st.st_size});
+      g_free(full);
+    }
+    g_dir_close(dir);
+  }
+  std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.mtime > b.mtime; });
+  if (items.size() > 40) items.resize(40);
+  if (items.empty()) {
+    GtkWidget* row = gtk_list_box_row_new();
+    gtk_container_add(GTK_CONTAINER(row), css_label("Nothing recorded yet.", "muted"));
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
+    gtk_container_add(GTK_CONTAINER(library_list_), row);
+  }
+  for (auto& it : items) {
+    GtkWidget* row = gtk_list_box_row_new();
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GDateTime* dt = g_date_time_new_from_unix_local(it.mtime);
+    gchar* when = g_date_time_format(dt, "%d %b %Y, %H:%M");
+    gchar* meta = g_strdup_printf("%s · %s", when, human_size(it.size).c_str());
+    gtk_box_pack_start(GTK_BOX(box), css_label(it.name.c_str(), ""), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), css_label(meta, "muted"), FALSE, FALSE, 0);
+    g_free(meta); g_free(when); g_date_time_unref(dt);
+    gtk_container_add(GTK_CONTAINER(row), box);
+    g_object_set_data_full(G_OBJECT(row), "path", g_strdup(it.path.c_str()), g_free);
+    gtk_container_add(GTK_CONTAINER(library_list_), row);
+  }
+  gtk_widget_show_all(library_list_);
+}
+
+}  // namespace wr

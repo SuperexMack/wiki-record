@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Wiki-Record
+GenericName=Screen Recorder
+Comment=Lightweight screen recorder and screenshot tool
+Exec=wiki-record
+Icon=wiki-record
+Terminal=false
+Categories=AudioVideo;Video;Recorder;GTK;
+Keywords=screen;record;recorder;screenshot;capture;video;
+StartupNotify=true
+StartupWMClass=wiki-record
+Actions=Screenshot;Record;
+
+[Desktop Action Screenshot]
+Name=Screenshot
+Exec=wiki-record --screenshot-region
+
+[Desktop Action Record]
+Name=Open recording controls
+Exec=wiki-record --show

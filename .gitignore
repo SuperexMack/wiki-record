@@ -1,0 +1,43 @@
+
+# Build directories
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+
+# Compiled binaries and libraries
+*.o
+*.a
+*.so
+/wiki-record
+
+# User recordings and screenshots
+recordings/
+screenshots/
+Wiki-Record/
+*.mp4
+*.mkv
+*.webm
+
+# Temporary files
+*.log
+*.tmp
+*.swp
+*~
+
+# User configuration and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Editor / IDE
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
