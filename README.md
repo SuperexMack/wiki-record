@@ -161,7 +161,7 @@ Wiki-Record is not meant to replace OBS. It aims to be the lightweight "just rec
 
 ## Author
 
-Made with ❤️ by **[Mohit Sati](https://github.com/SuperexMack)**.
+Made with ❤️ by **[Mohit Sati](https://x.com/mohitsatitwt)**.
 
 ## License
 
