@@ -38,13 +38,13 @@
 ### Heart-shaped camera
 
 <p align="center">
-  <a href="data/screen-shape.mp4"><img src="data/screen-shape.gif" alt="Recording with a heart-shaped camera" width="720"></a>
+  <a href="data/screen-shape.mp4"><img src="data/screen-shape.mp4" alt="Recording with a heart-shaped camera" width="720"></a>
 </p>
 
 ### Smart zoom
 
 <p align="center">
-  <a href="data/wiki-record-zoom.mp4"><img src="data/wiki-record-zoom.gif" alt="Smart zoom on mouse clicks" width="720"></a>
+  <a href="data/wiki-record-zoom.mp4"><img src="data/wiki-record-zoom.mp4" alt="Smart zoom on mouse clicks" width="720"></a>
 </p>
 
 ## Features
