@@ -4,16 +4,19 @@
 namespace wr {
 
 struct Config {
-  int fps = 30;                 // 15, 24, 30, 60
-  int quality = 1;              // 0 low, 1 medium, 2 high
-  std::string format = "mp4";   // mp4 | mkv
+  int fps = 30;
+  int quality = 1;
+  std::string format = "mp4";
   std::string output_dir;
   bool show_cursor = true;
   bool mic = false;
   bool system_audio = false;
-  std::string mic_device;       // empty = default
-  std::string system_device;    // empty = default sink monitor
+  std::string mic_device;
+  std::string system_device;
   bool minimize_to_tray = true;
+  bool auto_zoom = true;
+  int zoom_level = 1;
+  bool keep_original = true;
 
   static Config load();
   void save() const;

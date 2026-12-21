@@ -52,10 +52,14 @@ Config Config::load() {
     c.mic_device = gets("mic_device", c.mic_device);
     c.system_device = gets("system_device", c.system_device);
     c.minimize_to_tray = getb("minimize_to_tray", c.minimize_to_tray);
+    c.auto_zoom = getb("auto_zoom", c.auto_zoom);
+    c.zoom_level = geti("zoom_level", c.zoom_level);
+    c.keep_original = getb("keep_original", c.keep_original);
   }
   g_key_file_free(kf);
   if (c.fps < 5 || c.fps > 120) c.fps = 30;
   if (c.quality < 0 || c.quality > 2) c.quality = 1;
+  if (c.zoom_level < 0 || c.zoom_level > 2) c.zoom_level = 1;
   if (c.format != "mp4" && c.format != "mkv") c.format = "mp4";
   if (c.output_dir.empty()) c.output_dir = default_output_dir();
   return c;
@@ -73,6 +77,9 @@ void Config::save() const {
   g_key_file_set_string(kf, "main", "mic_device", mic_device.c_str());
   g_key_file_set_string(kf, "main", "system_device", system_device.c_str());
   g_key_file_set_boolean(kf, "main", "minimize_to_tray", minimize_to_tray);
+  g_key_file_set_boolean(kf, "main", "auto_zoom", auto_zoom);
+  g_key_file_set_integer(kf, "main", "zoom_level", zoom_level);
+  g_key_file_set_boolean(kf, "main", "keep_original", keep_original);
   gchar* dir = g_path_get_dirname(config_path().c_str());
   g_mkdir_with_parents(dir, 0700);
   g_free(dir);

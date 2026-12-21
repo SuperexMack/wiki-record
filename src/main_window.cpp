@@ -9,6 +9,8 @@ namespace wr {
 
 namespace {
 
+const double kZoomLevels[3] = {1.5, 2.0, 2.5};
+
 const char* kCss = R"CSS(
 window.wr, .wr { background: #0f1012; color: #e6e6e8; font-family: "Inter", "Cantarell", "Noto Sans", sans-serif; font-size: 13px; }
 headerbar.wr { background: #0f1012; border-bottom: 1px solid #1f2024; box-shadow: none; min-height: 44px; }
@@ -36,7 +38,7 @@ headerbar.wr .title { color: #e6e6e8; font-weight: 600; }
 .wr row { border-radius: 8px; padding: 8px 10px; }
 .wr row:hover { background: #1a1b1f; }
 .wr entry { background: #15161a; border: 1px solid #2a2c32; color: #e6e6e8; border-radius: 8px; }
-.wr scrolledwindow { background: transparent; }
+.wr scrolledwindow, .wr viewport { background: transparent; }
 .wr switch { background: #2a2c32; border: 1px solid #33353b; border-radius: 12px; color: transparent; }
 .wr switch:checked { background: #5e6ad2; border-color: #5e6ad2; }
 .wr switch slider { background: #e6e6e8; border: none; border-radius: 10px; }
@@ -85,19 +87,22 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   build_ui();
   recorder_.on_state = [this](RecState st) { if (tray_) tray_->set_state(st); refresh_ui(); };
   recorder_.on_error = [this](const std::string& e) {
+    zoom_tracker_.stop();
     set_status("Recording failed: " + e, true);
     gtk_window_present(GTK_WINDOW(win_));
     if (quit_after_) g_application_quit(G_APPLICATION(app_));
   };
   recorder_.on_finished = [this](const std::string& p) {
+    ZoomLog log = zoom_tracker_.stop();
     gchar* b = g_path_get_basename(p.c_str());
     set_status(std::string("Saved ") + b);
     g_free(b);
     refresh_library();
-    if (quit_after_) g_application_quit(G_APPLICATION(app_));
+    bool zooming = begin_zoom(p, log);
+    refresh_ui();
+    if (quit_after_ && !zooming) g_application_quit(G_APPLICATION(app_));
   };
 
-  // Tray (optional) and in-window / global shortcuts.
   tray_ = std::make_unique<Tray>();
   tray_->on_action = [this](const char* a) { g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr); };
   const char* s_acc[] = {"<Ctrl><Alt>s", nullptr}; const char* r_acc[] = {"<Ctrl><Alt>r", nullptr};
@@ -155,9 +160,9 @@ void MainWindow::build_ui() {
   g_signal_connect(win_, "delete-event", G_CALLBACK(+[](GtkWidget* w, GdkEvent*, gpointer d) -> gboolean {
     auto* self = static_cast<MainWindow*>(d);
     bool tray = self->tray_ && self->tray_->available();
-    bool busy = self->recorder_.state() != RecState::Idle;
+    bool busy = self->recorder_.state() != RecState::Idle || self->zoom_export_.busy();
     if (tray && (busy || self->cfg_.minimize_to_tray)) { gtk_widget_hide(w); return TRUE; }
-    if (busy) { gtk_window_iconify(GTK_WINDOW(w)); return TRUE; }   // never kill a recording by closing the window
+    if (busy) { gtk_window_iconify(GTK_WINDOW(w)); return TRUE; }
     self->quit_app();
     return TRUE;
   }), this);
@@ -365,6 +370,53 @@ GtkWidget* MainWindow::build_settings_page() {
 
   gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
 
+  GtkWidget* zcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  add_class(zcard, "card");
+  gtk_box_pack_start(GTK_BOX(zcard), css_label("SMART ZOOM", "section"), FALSE, FALSE, 0);
+
+  GtkWidget* zsw = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(zsw), cfg_.auto_zoom);
+  g_signal_connect(zsw, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.auto_zoom = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+    self->refresh_ui();
+  }), this);
+  gtk_box_pack_start(GTK_BOX(zcard), labeled_row("Zoom on click", zsw), FALSE, FALSE, 0);
+
+  GtkWidget* zlevel = gtk_combo_box_text_new();
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(zlevel), "0", "Subtle (1.5×)");
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(zlevel), "1", "Medium (2×)");
+  gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(zlevel), "2", "Strong (2.5×)");
+  gtk_combo_box_set_active(GTK_COMBO_BOX(zlevel), cfg_.zoom_level);
+  ON_CHANGED(zlevel, {
+    int i = gtk_combo_box_get_active(GTK_COMBO_BOX(widget));
+    if (i >= 0) { self->cfg_.zoom_level = i; self->cfg_.save(); }
+  });
+  gtk_box_pack_start(GTK_BOX(zcard), labeled_row("Zoom level", zlevel), FALSE, FALSE, 0);
+
+  GtkWidget* keep = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(keep), cfg_.keep_original);
+  g_signal_connect(keep, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.keep_original = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+  }), this);
+  gtk_box_pack_start(GTK_BOX(zcard), labeled_row("Keep original recording", keep), FALSE, FALSE, 0);
+
+  GtkWidget* znote = css_label(session_is_wayland()
+                                   ? "Smart zoom is unavailable on Wayland because global mouse clicks cannot be read."
+                                   : "Zoom is applied after you stop recording. It follows your clicks and cursor.",
+                               "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(znote), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(znote), 42);
+  gtk_box_pack_start(GTK_BOX(zcard), znote, FALSE, FALSE, 0);
+  if (session_is_wayland()) {
+    gtk_widget_set_sensitive(zcard, FALSE);
+    gtk_widget_set_tooltip_text(zcard, "Smart zoom needs an X11 session");
+  }
+  gtk_box_pack_start(GTK_BOX(page), zcard, FALSE, FALSE, 0);
+
   GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   add_class(acard, "card");
   gtk_box_pack_start(GTK_BOX(acard), css_label("AUDIO DEVICES", "section"), FALSE, FALSE, 0);
@@ -387,7 +439,11 @@ GtkWidget* MainWindow::build_settings_page() {
   gtk_box_pack_start(GTK_BOX(acard), rescan, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), acard, FALSE, FALSE, 0);
   refresh_audio_devices();
-  return page;
+
+  GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_container_add(GTK_CONTAINER(sc), page);
+  return sc;
 }
 
 void MainWindow::refresh_audio_devices() {
@@ -411,7 +467,7 @@ int MainWindow::selected_monitor() const {
 }
 
 Rect MainWindow::to_capture(const Rect& r, int sf) const {
-  if (session_is_wayland()) return r;       // portal path works in logical coordinates
+  if (session_is_wayland()) return r;
   return Rect{r.x * sf, r.y * sf, r.w * sf, r.h * sf};
 }
 
@@ -431,7 +487,6 @@ void MainWindow::choose_region(bool for_screenshot) {
                       for_screenshot ? "Capture" : "Use this region", initial,
                       [this, for_screenshot, mon](bool ok, Rect r) {
     if (!for_screenshot) {
-      // Selecting a region NEVER starts recording; it only stores the area.
       if (ok) { region_ = r; region_monitor_ = mon; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(area_region_), TRUE); }
       update_region_label();
       gtk_widget_show(win_);
@@ -449,7 +504,7 @@ void MainWindow::screenshot(const Rect& logical_area) {
   int mon = selected_monitor();
   Rect area = logical_area, m = monitors_.empty() ? Rect{} : monitors_[mon];
   int sf = scales_.empty() ? 1 : scales_[mon];
-  gtk_widget_hide(win_);          // keep Wiki-Record itself out of the picture
+  gtk_widget_hide(win_);
   struct Job { MainWindow* self; Rect m, a; int sf; };
   auto* job = new Job{this, m, area, sf};
   g_timeout_add(350, [](gpointer d) -> gboolean {
@@ -481,7 +536,7 @@ void MainWindow::refresh_displays() {
     GdkRectangle g;
     gdk_monitor_get_geometry(m, &g);
     int sf = gdk_monitor_get_scale_factor(m);
-    monitors_.push_back({g.x, g.y, g.width, g.height});   // logical coordinates
+    monitors_.push_back({g.x, g.y, g.width, g.height});
     scales_.push_back(sf);
     const char* model = gdk_monitor_get_model(m);
     gchar* label = g_strdup_printf("Display %d%s%s — %d×%d", i + 1, model ? " · " : "", model ? model : "",
@@ -514,7 +569,8 @@ void MainWindow::set_status(const std::string& text, bool error) {
 void MainWindow::refresh_ui() {
   RecState s = recorder_.state();
   bool idle = s == RecState::Idle;
-  gtk_widget_set_sensitive(start_btn_, idle);
+  bool zooming = zoom_export_.busy();
+  gtk_widget_set_sensitive(start_btn_, idle && !zooming);
   gtk_widget_set_sensitive(pause_btn_, s == RecState::Recording || s == RecState::Paused);
   gtk_widget_set_sensitive(stop_btn_, s == RecState::Recording || s == RecState::Paused);
   gtk_widget_set_sensitive(display_combo_, idle && !session_is_wayland());
@@ -540,7 +596,9 @@ void MainWindow::refresh_ui() {
   if (s == RecState::Recording) { gtk_style_context_add_class(dc, "rec"); set_status("Recording"); }
   else if (s == RecState::Paused) { gtk_style_context_add_class(dc, "paused"); set_status("Paused"); }
   else if (s == RecState::Stopping) set_status("Saving…");
-  gchar* h = g_strdup_printf("%s · %d FPS · %s", cfg_.output_dir.c_str(), cfg_.fps, cfg_.format == "mp4" ? "MP4" : "MKV");
+  bool zoom_on = cfg_.auto_zoom && !session_is_wayland();
+  gchar* h = g_strdup_printf("%s · %d FPS · %s%s", cfg_.output_dir.c_str(), cfg_.fps,
+                             cfg_.format == "mp4" ? "MP4" : "MKV", zoom_on ? " · Smart zoom" : "");
   gtk_label_set_text(GTK_LABEL(hint_), h);
   g_free(h);
 }
@@ -550,11 +608,53 @@ bool MainWindow::tick() {
   gchar* s = g_strdup_printf("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
   gtk_label_set_text(GTK_LABEL(timer_), s);
   g_free(s);
+  if (zoom_export_.busy() && recorder_.state() == RecState::Idle) {
+    double p = zoom_export_.progress();
+    if (p >= 0) {
+      gchar* m = g_strdup_printf("Applying smart zoom… %d%%", int(p * 100));
+      set_status(m);
+      g_free(m);
+    } else {
+      set_status("Applying smart zoom…");
+    }
+  }
+  return true;
+}
+
+bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
+  if (!cfg_.auto_zoom || session_is_wayland() || log.clicks.empty()) return false;
+  size_t dot = path.find_last_of('.');
+  std::string base = dot == std::string::npos ? path : path.substr(0, dot);
+  std::string ext = dot == std::string::npos ? "" : path.substr(dot);
+  std::string out = base + "-zoomed" + ext;
+  bool mkv = ext == ".mkv";
+  std::string err;
+  bool started = zoom_export_.start(
+      path, out, mkv, log, kZoomLevels[std::clamp(cfg_.zoom_level, 0, 2)], cfg_.quality,
+      [this, path, out](bool ok, const std::string& e) {
+        if (ok) {
+          if (!cfg_.keep_original) g_remove(path.c_str());
+          gchar* b = g_path_get_basename(out.c_str());
+          set_status(std::string("Saved ") + b);
+          g_free(b);
+        } else {
+          set_status("Smart zoom failed: " + e + " (original recording kept)", true);
+        }
+        refresh_library();
+        refresh_ui();
+        if (quit_after_) g_application_quit(G_APPLICATION(app_));
+      },
+      err);
+  if (!started) {
+    set_status("Smart zoom unavailable: " + err, true);
+    return false;
+  }
+  set_status("Applying smart zoom…");
   return true;
 }
 
 void MainWindow::start_recording() {
-  if (recorder_.state() != RecState::Idle) return;
+  if (recorder_.state() != RecState::Idle || zoom_export_.busy()) return;
   RecordOptions o;
   o.fps = cfg_.fps;
   o.quality = cfg_.quality;
@@ -563,11 +663,13 @@ void MainWindow::start_recording() {
   o.path = next_output_path(cfg_.format.c_str());
   int idx = selected_monitor();
   int sf = scales_.empty() ? 1 : scales_[idx];
+  Rect logical_area = monitors_.empty() ? Rect{} : monitors_[idx];
   if (!monitors_.empty()) o.monitor = to_capture(monitors_[idx], sf);
   if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_region_))) {
     if (!region_.valid()) { set_status("Select a region first, or switch to Full screen", true); return; }
     int rsf = scales_.empty() ? 1 : scales_[std::min<int>(region_monitor_, scales_.size() - 1)];
     o.area = to_capture(region_, rsf);
+    logical_area = region_;
   }
   o.mic = cfg_.mic && audio_ok_;
   o.mic_device = cfg_.mic_device;
@@ -582,13 +684,18 @@ void MainWindow::start_recording() {
     refresh_ui();
     return;
   }
-  gtk_window_iconify(GTK_WINDOW(win_));   // keep the controls out of the recording
+  if (cfg_.auto_zoom && !session_is_wayland()) {
+    zoom_tracker_.start(logical_area, [this]() { return recorder_.elapsed(); },
+                        [this]() { return recorder_.state() == RecState::Recording; });
+  }
+  gtk_window_iconify(GTK_WINDOW(win_));
 }
 
 void MainWindow::quit_app() {
-  if (recorder_.state() == RecState::Idle) { g_application_quit(G_APPLICATION(app_)); return; }
-  quit_after_ = true;            // finalize the file first, then quit
-  recorder_.stop();
+  bool recording = recorder_.state() != RecState::Idle;
+  if (!recording && !zoom_export_.busy()) { g_application_quit(G_APPLICATION(app_)); return; }
+  quit_after_ = true;
+  if (recording) recorder_.stop();
 }
 
 void MainWindow::toggle_pause() {

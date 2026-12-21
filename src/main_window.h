@@ -7,6 +7,8 @@
 #include "audio.h"
 #include "shortcuts.h"
 #include "tray.h"
+#include "zoom_tracker.h"
+#include "zoom_export.h"
 #include <memory>
 
 namespace wr {
@@ -16,7 +18,6 @@ class MainWindow {
   explicit MainWindow(GtkApplication* app);
   void present();
 
-  // Actions (also reachable from the command line / shortcuts)
   void start_recording();
   void toggle_pause();
   void stop_recording();
@@ -38,6 +39,7 @@ class MainWindow {
   void refresh_audio_devices();
   void choose_region(bool for_screenshot);
   void screenshot(const Rect& logical_area);
+  bool begin_zoom(const std::string& path, const ZoomLog& log);
   Rect to_capture(const Rect& logical, int scale) const;
   int selected_monitor() const;
   void update_region_label();
@@ -70,12 +72,14 @@ class MainWindow {
   GtkWidget* sys_combo_ = nullptr;
   std::vector<AudioDevice> mic_devs_, sys_devs_;
   bool audio_ok_ = false;
-  Rect region_;                 // logical screen coordinates
+  Rect region_;
   int region_monitor_ = 0;
   std::vector<int> scales_;
 
   Config cfg_;
   Recorder recorder_;
+  ZoomTracker zoom_tracker_;
+  ZoomExporter zoom_export_;
   std::vector<Rect> monitors_;
   guint tick_id_ = 0;
   std::unique_ptr<Tray> tray_;
