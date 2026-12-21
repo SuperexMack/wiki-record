@@ -35,10 +35,17 @@
   <img src="data/shape-screeshot.png" alt="Wiki-Record camera shape selector" width="720">
 </p>
 
-| Demo | What it shows |
-|---|---|
-| [Heart-shaped camera](data/screen-shape.mp4) | Recording with the camera in the heart shape |
-| [Smart zoom](data/wiki-record-zoom.mp4) | The video zooming in on mouse clicks |
+### Heart-shaped camera
+
+<p align="center">
+  <a href="data/screen-shape.mp4"><img src="data/screen-shape.gif" alt="Recording with a heart-shaped camera" width="720"></a>
+</p>
+
+### Smart zoom
+
+<p align="center">
+  <a href="data/wiki-record-zoom.mp4"><img src="data/wiki-record-zoom.gif" alt="Smart zoom on mouse clicks" width="720"></a>
+</p>
 
 ## Features
 
