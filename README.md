@@ -1,3 +1,5 @@
+# Wiki-Record
+
 <p align="center">
   <img src="data/wiki-record.svg" alt="Wiki-Record Logo" width="220">
 </p>
@@ -18,7 +20,6 @@
 </p>
 
 <p align="center">
-  <a href="#demo">Demo</a> ·
   <a href="#features">Features</a> ·
   <a href="#install-ubuntu--debian">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
@@ -27,7 +28,22 @@
 
 ---
 
-## Demo
+## Features
+
+### Recording
+
+- Full-screen recording, display selection (X11) and custom region (drag, move, resize, live W×H)
+- Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
+- MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality
+- Optional mouse cursor, recording timer and status indicator
+
+### Camera overlay
+
+- Floating webcam window that is recorded along with your screen
+- **8 shapes:** Rectangle, Circle, Oval, Rounded rectangle, Diamond, Hexagon, Star, Heart
+- Drag to move, scroll to resize, right-click to close
+- Position presets, size control and mirror mode
+- Capped at 640×480 and 15 FPS to stay light
 
 ### Camera shapes
 
@@ -35,44 +51,20 @@
   <img src="data/shape-screeshot.png" alt="Wiki-Record camera shape selector" width="720">
 </p>
 
-### Heart-shaped camera
-
-<p align="center">
-  <a href="data/screen-shape.mp4"><img src="data/screen-shape.mp4" alt="Recording with a heart-shaped camera" width="720"></a>
-</p>
-
-### Smart zoom
-
-<p align="center">
-  <a href="data/wiki-record-zoom.mp4"><img src="data/wiki-record-zoom.mp4" alt="Smart zoom on mouse clicks" width="720"></a>
-</p>
-
-## Features
-
-### Recording
-- Full-screen recording, display selection (X11) and custom region (drag, move, resize, live W×H)
-- Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
-- MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality
-- Optional mouse cursor, recording timer and status indicator
-
-### Camera overlay
-- Floating webcam window that is recorded along with your screen
-- **8 shapes:** Rectangle, Circle, Oval, Rounded rectangle, Diamond, Hexagon, Star, Heart
-- Drag to move, scroll to resize, right-click to close
-- Position presets, size control and mirror mode
-- Capped at 640×480 and 15 FPS to stay light
-
 ### Smart zoom (X11)
+
 - Zooms in on your clicks and follows the cursor
 - Subtle (1.5×), Medium (2×) or Strong (2.5×)
 - Applied after you stop recording, with an option to keep the original
 - Skipped when the camera overlay is used
 
 ### Audio
+
 - Microphone, system audio, both mixed, or video only
 - Device selection and live mute buttons
 
 ### Screenshots and more
+
 - PNG screenshots of the full screen or a region, with **Capture** / **Cancel**
 - Recent recordings list and settings page
 - Tray icon (when available), close to tray, global shortcuts on X11
@@ -85,8 +77,7 @@
 ./install.sh --no-deps  # skip the apt dependency step
 ```
 
-The installer installs missing dependencies with `apt`, builds in a temporary folder, and only then replaces an older
-Wiki-Record. If the build fails, the old version is left untouched. Your recordings and settings are never modified.
+The installer installs missing dependencies with `apt`, builds in a temporary folder, and only then replaces an older Wiki-Record. If the build fails, the old version is left untouched. Your recordings and settings are never modified.
 
 **Manual build:**
 
@@ -106,35 +97,37 @@ Add `--user` if you installed with `--user`.
 
 ## Shortcuts
 
-| Keys | Action |
-|---|---|
+| Keys       | Action                               |
+| ---------- | ------------------------------------ |
 | Ctrl+Alt+S | Screenshot (opens the area selector) |
-| Ctrl+Alt+R | Open the recording controls |
-| Ctrl+Alt+P | Pause / Resume |
-| Ctrl+Alt+Q | Stop recording |
+| Ctrl+Alt+R | Open the recording controls          |
+| Ctrl+Alt+P | Pause / Resume                       |
+| Ctrl+Alt+Q | Stop recording                       |
 
 - **X11:** shortcuts work globally, even when the window is minimized.
-- **Wayland:** they work only while the Wiki-Record window is focused. For global use, add custom shortcuts in your
-  desktop settings that run these commands:
+- **Wayland:** they work only while the Wiki-Record window is focused. For global use, add custom shortcuts in your desktop settings that run these commands:
 
-```
-wiki-record --screenshot-region   wiki-record --screenshot   wiki-record --show
-wiki-record --start               wiki-record --pause-toggle wiki-record --stop     wiki-record --quit
+```bash
+wiki-record --screenshot-region
+wiki-record --screenshot
+wiki-record --show
+wiki-record --start
+wiki-record --pause-toggle
+wiki-record --stop
+wiki-record --quit
 ```
 
 ## Wayland notes
 
-Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen"
-dialog. Screenshots use the Screenshot portal. Smart zoom is unavailable, and camera window positioning may not work.
-Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.md).
+Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen" dialog. Screenshots use the Screenshot portal. Smart zoom is unavailable, and camera window positioning may not work. Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.md).
 
 ## Files
 
-| What | Where |
-|---|---|
-| Recordings | `~/Videos/Wiki-Record` (changeable in Settings) |
-| Settings | `~/.config/wiki-record/config.ini` |
-| Camera settings | `~/.config/wiki-record/camera.ini` |
+| What            | Where                                           |
+| --------------- | ----------------------------------------------- |
+| Recordings      | `~/Videos/Wiki-Record` (changeable in Settings) |
+| Settings        | `~/.config/wiki-record/config.ini`              |
+| Camera settings | `~/.config/wiki-record/camera.ini`              |
 
 **Tip for older machines:** use 24 or 30 FPS, Low/Medium quality, and MKV if you want a recording that survives a crash.
 
@@ -149,22 +142,26 @@ Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.
 
 ## How Wiki-Record compares
 
-| | **Wiki-Record** | GNOME built-in | OBS Studio | SimpleScreenRecorder |
-|---|---|---|---|---|
-| Focus | Small recorder + screenshots | Quick capture | Streaming / production | Simple recorder |
-| Toolkit | C++ / GTK3 | GNOME Shell | Qt | Qt |
-| Resource use | Light | Light | Heavier | Light |
-| Region selection | Yes | Yes | Via scene setup | Yes |
-| Pause / Resume | Yes | No | Yes | Yes |
-| Mic + system audio | Yes | Limited | Yes | Yes |
-| Webcam overlay | Yes, 8 shapes | No | Yes | No |
-| Output formats | MP4, MKV | WebM | Many | Many |
-| Wayland | Untested on real hardware | Yes | Yes | No |
-| Streaming and scenes | No | No | Yes | No |
+|                      | **Wiki-Record**              | GNOME built-in | OBS Studio             | SimpleScreenRecorder |
+| -------------------- | ---------------------------- | -------------- | ---------------------- | -------------------- |
+| Focus                | Small recorder + screenshots | Quick capture  | Streaming / production | Simple recorder      |
+| Toolkit              | C++ / GTK3                   | GNOME Shell    | Qt                     | Qt                   |
+| Resource use         | Light                        | Light          | Heavier                | Light                |
+| Region selection     | Yes                          | Yes            | Via scene setup        | Yes                  |
+| Pause / Resume       | Yes                          | No             | Yes                    | Yes                  |
+| Mic + system audio   | Yes                          | Limited        | Yes                    | Yes                  |
+| Webcam overlay       | Yes, 8 shapes                | No             | Yes                    | No                   |
+| Output formats       | MP4, MKV                     | WebM           | Many                   | Many                 |
+| Wayland              | Untested on real hardware    | Yes            | Yes                    | No                   |
+| Streaming and scenes | No                           | No             | Yes                    | No                   |
 
 > Details about other applications are based on general knowledge and can vary by version or distribution.
 
 Wiki-Record is not meant to replace OBS. It aims to be the lightweight "just record my screen" tool for everyday use.
+
+## Author
+
+Made with ❤️ by **[Mohit Sati](https://github.com/SuperexMack)**.
 
 ## License
 
