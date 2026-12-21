@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#camera-shape-gallery">Camera Shapes</a> ·
   <a href="#install-ubuntu--debian">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -45,11 +46,40 @@
 - Position presets, size control and mirror mode
 - Capped at 640×480 and 15 FPS to stay light
 
-### Camera shapes
+### Camera shape gallery
 
-<p align="center">
-  <img src="data/shape-screeshot.png" alt="Wiki-Record camera shape selector" width="720">
-</p>
+Choose from different camera overlay shapes to customize how your webcam appears in recordings.
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="data/circle.png" width="150" alt="Circle camera shape"><br>
+      <b>Circle</b>
+    </td>
+    <td align="center">
+      <img src="data/heart.png" width="150" alt="Heart camera shape"><br>
+      <b>Heart</b>
+    </td>
+    <td align="center">
+      <img src="data/kite.png" width="150" alt="Kite camera shape"><br>
+      <b>Kite</b>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="data/rectangle-rounded.png" width="150" alt="Rounded rectangle camera shape"><br>
+      <b>Rounded Rectangle</b>
+    </td>
+    <td align="center">
+      <img src="data/star.png" width="150" alt="Star camera shape"><br>
+      <b>Star</b>
+    </td>
+    <td align="center">
+      <img src="data/shape-screeshot.png" width="150" alt="Camera shape selector"><br>
+      <b>Shape Selector</b>
+    </td>
+  </tr>
+</table>
 
 ### Smart zoom (X11)
 
