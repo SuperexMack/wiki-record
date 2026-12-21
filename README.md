@@ -22,6 +22,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#camera-shape-gallery">Camera Shapes</a> ·
+  <a href="#zoom-in--zoom-out-effects">Zoom Effects</a> ·
   <a href="#install-ubuntu--debian">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -48,45 +49,37 @@
 
 ### Camera shape gallery
 
-Choose from different camera overlay shapes to customize how your webcam appears in recordings.
+Customize your webcam appearance with different camera overlay shapes.
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="data/circle.png" width="150" alt="Circle camera shape"><br>
-      <b>Circle</b>
-    </td>
-    <td align="center">
-      <img src="data/heart.png" width="150" alt="Heart camera shape"><br>
-      <b>Heart</b>
-    </td>
-    <td align="center">
-      <img src="data/kite.png" width="150" alt="Kite camera shape"><br>
-      <b>Kite</b>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="data/rectangle-rounded.png" width="150" alt="Rounded rectangle camera shape"><br>
-      <b>Rounded Rectangle</b>
-    </td>
-    <td align="center">
-      <img src="data/star.png" width="150" alt="Star camera shape"><br>
-      <b>Star</b>
-    </td>
-    <td align="center">
-      <img src="data/shape-screeshot.png" width="150" alt="Camera shape selector"><br>
-      <b>Shape Selector</b>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="data/circle.png"><img src="data/circle.png" width="150" alt="Circle camera shape"></a>
+  <a href="data/heart.png"><img src="data/heart.png" width="150" alt="Heart camera shape"></a>
+  <a href="data/kite.png"><img src="data/kite.png" width="150" alt="Kite camera shape"></a>
+</p>
 
-### Smart zoom (X11)
+<p align="center">
+  <a href="data/rectangle-rounded.png"><img src="data/rectangle-rounded.png" width="150" alt="Rounded rectangle camera shape"></a>
+  <a href="data/star.png"><img src="data/star.png" width="150" alt="Star camera shape"></a>
+  <a href="data/shape-screeshot.png"><img src="data/shape-screeshot.png" width="150" alt="Camera shape selector"></a>
+</p>
 
-- Zooms in on your clicks and follows the cursor
-- Subtle (1.5×), Medium (2×) or Strong (2.5×)
-- Applied after you stop recording, with an option to keep the original
-- Skipped when the camera overlay is used
+<h2 align="center">CLICK ON ANY IMAGE TO VIEW IT IN FULL SIZE!</h2>
+
+<p align="center"><b>Click the shapes above to see the images clearly.</b></p>
+
+### Zoom In & Zoom Out Effects
+
+- Add zoom-in and zoom-out effects directly to your recordings.
+- Create engaging zoom effects without relying on external video editing applications.
+- Built-in zoom effects make it easier to highlight important areas of your screen.
+- Keep your recording workflow lightweight and simple.
+
+### Smart Zoom (X11)
+
+- Automatically zooms in on mouse clicks and follows the cursor.
+- Choose between Subtle (1.5×), Medium (2×) or Strong (2.5×) zoom levels.
+- Applied after you stop recording, with an option to keep the original.
+- Skipped when the camera overlay is used.
 
 ### Audio
 
@@ -172,18 +165,20 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 
 ## How Wiki-Record compares
 
-|                      | **Wiki-Record**              | GNOME built-in | OBS Studio             | SimpleScreenRecorder |
-| -------------------- | ---------------------------- | -------------- | ---------------------- | -------------------- |
-| Focus                | Small recorder + screenshots | Quick capture  | Streaming / production | Simple recorder      |
-| Toolkit              | C++ / GTK3                   | GNOME Shell    | Qt                     | Qt                   |
-| Resource use         | Light                        | Light          | Heavier                | Light                |
-| Region selection     | Yes                          | Yes            | Via scene setup        | Yes                  |
-| Pause / Resume       | Yes                          | No             | Yes                    | Yes                  |
-| Mic + system audio   | Yes                          | Limited        | Yes                    | Yes                  |
-| Webcam overlay       | Yes, 8 shapes                | No             | Yes                    | No                   |
-| Output formats       | MP4, MKV                     | WebM           | Many                   | Many                 |
-| Wayland              | Untested on real hardware    | Yes            | Yes                    | No                   |
-| Streaming and scenes | No                           | No             | Yes                    | No                   |
+| Feature | **Wiki-Record** | GNOME built-in | OBS Studio | SimpleScreenRecorder |
+|---|---|---|---|---|
+| Focus | Small recorder + screenshots | Quick capture | Streaming / production | Simple recorder |
+| Toolkit | C++ / GTK3 | GNOME Shell | Qt | Qt |
+| Resource use | Light | Light | Heavier | Light |
+| Region selection | Yes | Yes | Via scene setup | Yes |
+| Pause / Resume | Yes | No | Yes | Yes |
+| Mic + system audio | Yes | Limited | Yes | Yes |
+| Webcam overlay | Yes, 8 shapes | No | Yes | No |
+| Zoom In / Zoom Out Effects | Yes, built-in | No | Via scene/transformation setup | No |
+| Automatic Smart Zoom | Yes (X11) | No | Via plugins/setup | No |
+| Output formats | MP4, MKV | WebM | Many | Many |
+| Wayland | Untested on real hardware | Yes | Yes | No |
+| Streaming and scenes | No | No | Yes | No |
 
 > Details about other applications are based on general knowledge and can vary by version or distribution.
 
