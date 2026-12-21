@@ -18,7 +18,6 @@ compile_commands.json
 recordings/
 screenshots/
 Wiki-Record/
-*.mp4
 *.mkv
 *.webm
 
