@@ -141,6 +141,11 @@ void MainWindow::build_ui() {
 
   stack_ = gtk_stack_new();
   gtk_stack_add_titled(GTK_STACK(stack_), build_record_page(), "record", "Record");
+  camera_.area = [this]() {
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_region_)) && region_.valid()) return region_;
+    return monitors_.empty() ? Rect{} : monitors_[selected_monitor()];
+  };
+  gtk_stack_add_titled(GTK_STACK(stack_), camera_.build_page(), "camera", "Camera");
   gtk_stack_add_titled(GTK_STACK(stack_), build_library_page(), "library", "Recent");
   gtk_stack_add_titled(GTK_STACK(stack_), build_settings_page(), "settings", "Settings");
   g_signal_connect(stack_, "notify::visible-child-name",
@@ -622,6 +627,7 @@ bool MainWindow::tick() {
 }
 
 bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
+  if (camera_.used_in_recording()) return false;
   if (!cfg_.auto_zoom || session_is_wayland() || log.clicks.empty()) return false;
   size_t dot = path.find_last_of('.');
   std::string base = dot == std::string::npos ? path : path.substr(0, dot);
@@ -688,6 +694,7 @@ void MainWindow::start_recording() {
     zoom_tracker_.start(logical_area, [this]() { return recorder_.elapsed(); },
                         [this]() { return recorder_.state() == RecState::Recording; });
   }
+  camera_.begin_recording();
   gtk_window_iconify(GTK_WINDOW(win_));
 }
 

@@ -9,6 +9,7 @@
 #include "tray.h"
 #include "zoom_tracker.h"
 #include "zoom_export.h"
+#include "camera.h"
 #include <memory>
 
 namespace wr {
@@ -84,6 +85,7 @@ class MainWindow {
   guint tick_id_ = 0;
   std::unique_ptr<Tray> tray_;
   Shortcuts shortcuts_;
+  CameraOverlay camera_;
   bool quit_after_ = false;
 };
 
