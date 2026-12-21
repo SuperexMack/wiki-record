@@ -18,16 +18,16 @@
 </p>
 
 <p align="center">
-  <a href="#-see-it-in-action">Demos</a> ·
-  <a href="#-features">Features</a> ·
-  <a href="#-install-ubuntu--debian">Install</a> ·
-  <a href="#-shortcuts">Shortcuts</a> ·
-  <a href="#-troubleshooting">Troubleshooting</a>
+  <a href="#demo">Demo</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install-ubuntu--debian">Install</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
 ---
 
-## 🎬 See it in action
+## Demo
 
 ### Camera shapes
 
@@ -37,40 +37,40 @@
 
 | Demo | What it shows |
 |---|---|
-| ❤️ [Heart-shaped camera](data/screen-shape.mp4) | Recording with the camera in the heart shape |
-| 🔍 [Smart zoom](data/wiki-record-zoom.mp4) | The video zooming in on mouse clicks |
+| [Heart-shaped camera](data/screen-shape.mp4) | Recording with the camera in the heart shape |
+| [Smart zoom](data/wiki-record-zoom.mp4) | The video zooming in on mouse clicks |
 
-## ✨ Features
+## Features
 
-### 🖥️ Recording
+### Recording
 - Full-screen recording, display selection (X11) and custom region (drag, move, resize, live W×H)
 - Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
 - MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality
 - Optional mouse cursor, recording timer and status indicator
 
-### 📷 Camera overlay
+### Camera overlay
 - Floating webcam window that is recorded along with your screen
 - **8 shapes:** Rectangle, Circle, Oval, Rounded rectangle, Diamond, Hexagon, Star, Heart
 - Drag to move, scroll to resize, right-click to close
 - Position presets, size control and mirror mode
 - Capped at 640×480 and 15 FPS to stay light
 
-### 🔍 Smart zoom (X11)
+### Smart zoom (X11)
 - Zooms in on your clicks and follows the cursor
 - Subtle (1.5×), Medium (2×) or Strong (2.5×)
 - Applied after you stop recording, with an option to keep the original
 - Skipped when the camera overlay is used
 
-### 🎙️ Audio
+### Audio
 - Microphone, system audio, both mixed, or video only
 - Device selection and live mute buttons
 
-### 📸 Screenshots and more
+### Screenshots and more
 - PNG screenshots of the full screen or a region, with **Capture** / **Cancel**
 - Recent recordings list and settings page
 - Tray icon (when available), close to tray, global shortcuts on X11
 
-## 📦 Install (Ubuntu / Debian)
+## Install (Ubuntu / Debian)
 
 ```bash
 ./install.sh            # system-wide into /usr/local (asks for sudo)
@@ -97,7 +97,7 @@ cmake -S . -B build && cmake --build build -j$(nproc) && ./build/wiki-record
 
 Add `--user` if you installed with `--user`.
 
-## ⌨️ Shortcuts
+## Shortcuts
 
 | Keys | Action |
 |---|---|
@@ -115,13 +115,13 @@ wiki-record --screenshot-region   wiki-record --screenshot   wiki-record --show
 wiki-record --start               wiki-record --pause-toggle wiki-record --stop     wiki-record --quit
 ```
 
-## 🌊 Wayland notes
+## Wayland notes
 
 Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen"
 dialog. Screenshots use the Screenshot portal. Smart zoom is unavailable, and camera window positioning may not work.
 Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.md).
 
-## 📁 Files
+## Files
 
 | What | Where |
 |---|---|
@@ -131,7 +131,7 @@ Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.
 
 **Tip for older machines:** use 24 or 30 FPS, Low/Medium quality, and MKV if you want a recording that survives a crash.
 
-## 🛠️ Troubleshooting
+## Troubleshooting
 
 - **Audio switches disabled:** you need PulseAudio or PipeWire-Pulse and `pactl` (`sudo apt install pulseaudio-utils`).
 - **"Missing GStreamer element":** `sudo apt install gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-pipewire`
@@ -140,7 +140,7 @@ Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.
 - **No tray icon on GNOME:** install the "AppIndicator and KStatusNotifierItem Support" extension.
 - **Black recording on Wayland:** make sure `xdg-desktop-portal` and your desktop's portal backend are installed.
 
-## ⚖️ How Wiki-Record compares
+## How Wiki-Record compares
 
 | | **Wiki-Record** | GNOME built-in | OBS Studio | SimpleScreenRecorder |
 |---|---|---|---|---|
@@ -159,6 +159,6 @@ Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.
 
 Wiki-Record is not meant to replace OBS. It aims to be the lightweight "just record my screen" tool for everyday use.
 
-## 📄 License
+## License
 
 MIT
