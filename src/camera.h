@@ -7,6 +7,9 @@
 
 namespace wr {
 
+// Order must match the entries of the "Shape" combo box and the saved config value.
+enum class CameraShape { Rectangle, Circle, Oval, Rounded, Diamond, Hexagon, Star, Heart };
+
 // Optional floating webcam window. The screen recorder captures it like any
 // other window, so the recording pipeline stays untouched.
 class CameraOverlay {
@@ -27,6 +30,8 @@ class CameraOverlay {
   void load();
   void save() const;
   void fill_devices();
+  int height() const;                      // window height for the current shape
+  void update_window_shape();              // click-through / cut-out outside the shape
 
   GtkWidget* win_ = nullptr;
   GtkWidget* view_ = nullptr;
@@ -40,7 +45,8 @@ class CameraOverlay {
   guint timer_ = 0;
   std::string device_;
   int width_ = 280, corner_ = 3;
-  double aspect_ = 0.75;
+  double aspect_ = 0.75;                   // height / width of the camera feed
+  CameraShape shape_ = CameraShape::Rectangle;
   bool mirror_ = true, dragged_ = false, used_ = false;
 };
 

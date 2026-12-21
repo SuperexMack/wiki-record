@@ -2,6 +2,7 @@
 #include <gst/app/gstappsink.h>
 #include <gst/video/video.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace wr {
@@ -23,6 +24,65 @@ GtkWidget* row(const char* text, GtkWidget* control) {
   return box;
 }
 
+// Adds the outline of the given shape, filling a W x H box, to the current path.
+void shape_path(cairo_t* cr, CameraShape shape, double W, double H) {
+  const double cx = W / 2, cy = H / 2;
+  cairo_new_path(cr);
+  switch (shape) {
+    case CameraShape::Rectangle:
+      cairo_rectangle(cr, 0, 0, W, H);
+      break;
+    case CameraShape::Circle:
+    case CameraShape::Oval:
+      cairo_save(cr);
+      cairo_translate(cr, cx, cy);
+      cairo_scale(cr, cx, cy);
+      cairo_arc(cr, 0, 0, 1, 0, 2 * G_PI);
+      cairo_restore(cr);
+      break;
+    case CameraShape::Rounded: {
+      const double r = std::min(W, H) * 0.15;
+      cairo_arc(cr, W - r, r, r, -G_PI / 2, 0);
+      cairo_arc(cr, W - r, H - r, r, 0, G_PI / 2);
+      cairo_arc(cr, r, H - r, r, G_PI / 2, G_PI);
+      cairo_arc(cr, r, r, r, G_PI, 3 * G_PI / 2);
+      break;
+    }
+    case CameraShape::Diamond:
+      cairo_move_to(cr, cx, 0);
+      cairo_line_to(cr, W, cy);
+      cairo_line_to(cr, cx, H);
+      cairo_line_to(cr, 0, cy);
+      break;
+    case CameraShape::Hexagon:
+      cairo_move_to(cr, W * 0.25, 0);
+      cairo_line_to(cr, W * 0.75, 0);
+      cairo_line_to(cr, W, cy);
+      cairo_line_to(cr, W * 0.75, H);
+      cairo_line_to(cr, W * 0.25, H);
+      cairo_line_to(cr, 0, cy);
+      break;
+    case CameraShape::Star: {
+      // The inner radius is larger than in a classic star so the face stays visible.
+      const double R = W / (2 * std::sin(2 * G_PI / 5));
+      for (int i = 0; i < 10; ++i) {
+        const double a = -G_PI / 2 + i * G_PI / 5;
+        const double r = (i % 2 == 0) ? R : R * 0.55;
+        cairo_line_to(cr, cx + r * std::cos(a), R + r * std::sin(a));
+      }
+      break;
+    }
+    case CameraShape::Heart:
+      cairo_move_to(cr, cx, H * 0.22);
+      cairo_curve_to(cr, W * 0.62, -H * 0.06, W, H * 0.02, W, H * 0.34);
+      cairo_curve_to(cr, W, H * 0.62, W * 0.70, H * 0.78, cx, H);
+      cairo_curve_to(cr, W * 0.30, H * 0.78, 0, H * 0.62, 0, H * 0.34);
+      cairo_curve_to(cr, 0, H * 0.02, W * 0.38, -H * 0.06, cx, H * 0.22);
+      break;
+  }
+  cairo_close_path(cr);
+}
+
 }  // namespace
 
 void CameraOverlay::load() {
@@ -36,6 +96,9 @@ void CameraOverlay::load() {
       corner_ = std::clamp(g_key_file_get_integer(kf, "camera", "corner", nullptr), 0, 5);
     if (g_key_file_has_key(kf, "camera", "mirror", nullptr))
       mirror_ = g_key_file_get_boolean(kf, "camera", "mirror", nullptr);
+    if (g_key_file_has_key(kf, "camera", "shape", nullptr))
+      shape_ = static_cast<CameraShape>(
+          std::clamp(g_key_file_get_integer(kf, "camera", "shape", nullptr), 0, 7));
   }
   g_key_file_free(kf);
 }
@@ -46,6 +109,7 @@ void CameraOverlay::save() const {
   g_key_file_set_integer(kf, "camera", "width", width_);
   g_key_file_set_integer(kf, "camera", "corner", corner_);
   g_key_file_set_boolean(kf, "camera", "mirror", mirror_);
+  g_key_file_set_integer(kf, "camera", "shape", static_cast<int>(shape_));
   gchar* dir = g_path_get_dirname(ini_path().c_str());
   g_mkdir_with_parents(dir, 0700);
   g_free(dir);
@@ -107,9 +171,16 @@ bool CameraOverlay::show(std::string& err) {
   gtk_window_set_skip_taskbar_hint(w, TRUE);
   gtk_window_set_accept_focus(w, FALSE);
   gtk_window_stick(w);
+  // An RGBA visual makes the area outside the shape transparent (needs a compositor).
+  GdkVisual* visual = gdk_screen_get_rgba_visual(gtk_widget_get_screen(win_));
+  if (visual) gtk_widget_set_visual(win_, visual);
+  gtk_widget_set_app_paintable(win_, TRUE);
   view_ = gtk_drawing_area_new();
   gtk_container_add(GTK_CONTAINER(win_), view_);
   gtk_widget_add_events(win_, GDK_BUTTON_PRESS_MASK | GDK_SCROLL_MASK);
+  g_signal_connect(view_, "size-allocate", G_CALLBACK(+[](GtkWidget*, GdkRectangle*, gpointer d) {
+    static_cast<CameraOverlay*>(d)->update_window_shape();
+  }), this);
   g_signal_connect(view_, "draw", G_CALLBACK(+[](GtkWidget*, cairo_t* cr, gpointer d) -> gboolean {
     static_cast<CameraOverlay*>(d)->draw(cr);
     return TRUE;
@@ -183,6 +254,16 @@ bool CameraOverlay::tick() {
 
 void CameraOverlay::draw(cairo_t* cr) {
   int W = gtk_widget_get_allocated_width(view_), H = gtk_widget_get_allocated_height(view_);
+  // Clear to fully transparent, then paint only inside the shape.
+  cairo_save(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba(cr, 0, 0, 0, 0);
+  cairo_paint(cr);
+  cairo_restore(cr);
+
+  cairo_save(cr);
+  shape_path(cr, shape_, W, H);
+  cairo_clip(cr);
   cairo_set_source_rgb(cr, 0.06, 0.06, 0.07);
   cairo_paint(cr);
   GstVideoInfo info;
@@ -195,7 +276,10 @@ void CameraOverlay::draw(cairo_t* cr) {
         GST_VIDEO_FRAME_PLANE_STRIDE(&f, 0));
     cairo_save(cr);
     if (mirror_) { cairo_translate(cr, W, 0); cairo_scale(cr, -1, 1); }
-    cairo_scale(cr, double(W) / w, double(H) / h);
+    // Fill the whole shape and crop the overflow, so the picture is never stretched.
+    const double k = std::max(double(W) / w, double(H) / h);
+    cairo_translate(cr, (W - w * k) / 2, (H - h * k) / 2);
+    cairo_scale(cr, k, k);
     cairo_set_source_surface(cr, img, 0, 0);
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
     cairo_paint(cr);
@@ -204,21 +288,55 @@ void CameraOverlay::draw(cairo_t* cr) {
     gst_video_frame_unmap(&f);
   }
   cairo_set_source_rgb(cr, 0.37, 0.42, 0.82);   // frame
-  cairo_set_line_width(cr, 6);
-  cairo_rectangle(cr, 0, 0, W, H);
+  cairo_set_line_width(cr, 6);                  // half of the stroke is clipped away
+  shape_path(cr, shape_, W, H);
   cairo_stroke(cr);
+  cairo_restore(cr);
+}
+
+int CameraOverlay::height() const {
+  double ratio = aspect_;   // Rectangle and Rounded follow the camera feed
+  switch (shape_) {
+    case CameraShape::Circle:
+    case CameraShape::Diamond: ratio = 1.0; break;
+    case CameraShape::Oval:    ratio = 1.25; break;
+    case CameraShape::Hexagon: ratio = 0.866; break;
+    case CameraShape::Star:    ratio = 0.951; break;
+    case CameraShape::Heart:   ratio = 0.9; break;
+    default: break;
+  }
+  return int(width_ * ratio);
+}
+
+void CameraOverlay::update_window_shape() {
+  if (!win_ || !view_) return;
+  const int W = gtk_widget_get_allocated_width(view_), H = gtk_widget_get_allocated_height(view_);
+  cairo_surface_t* mask = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
+  cairo_t* cr = cairo_create(mask);
+  shape_path(cr, shape_, W, H);
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  cairo_fill(cr);
+  cairo_destroy(cr);
+  cairo_region_t* region = gdk_cairo_region_create_from_surface(mask);
+  // Clicks outside the shape go to whatever is behind the camera.
+  gtk_widget_input_shape_combine_region(win_, region);
+  // Without a compositor there is no transparency, so cut the window itself.
+  const bool composited = gdk_screen_is_composited(gtk_widget_get_screen(win_));
+  gtk_widget_shape_combine_region(win_, composited ? nullptr : region);
+  cairo_region_destroy(region);
+  cairo_surface_destroy(mask);
 }
 
 void CameraOverlay::resize(int width) {
   width_ = std::clamp(width, 160, 640);
-  if (view_) gtk_widget_set_size_request(view_, width_, int(width_ * aspect_));
+  if (view_) gtk_widget_set_size_request(view_, width_, height());
 }
 
 void CameraOverlay::place() {
   if (!win_ || !area) return;
   Rect a = area();
   if (!a.valid()) return;
-  const int gap = 24, h = int(width_ * aspect_);
+  const int gap = 24, h = height();
   int left = a.x + gap, right = a.x + a.w - width_ - gap;
   int top = a.y + gap, bottom = a.y + a.h - h - gap;
   int cx = a.x + (a.w - width_) / 2, cy = a.y + (a.h - h) / 2;
@@ -234,7 +352,7 @@ void CameraOverlay::begin_recording() {
   int x = 0, y = 0;
   gtk_window_get_position(GTK_WINDOW(win_), &x, &y);
   x += width_ / 2;
-  y += int(width_ * aspect_) / 2;
+  y += height() / 2;
   if (x < a.x || y < a.y || x > a.x + a.w || y > a.y + a.h) { dragged_ = false; place(); }
 }
 
@@ -251,6 +369,11 @@ GtkWidget* CameraOverlay::build_page() {
   for (const char* p : {"Top left", "Top right", "Bottom left", "Bottom right", "Bottom center", "Center"})
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pos), p);
   gtk_combo_box_set_active(GTK_COMBO_BOX(pos), corner_);
+  GtkWidget* shape = gtk_combo_box_text_new();
+  for (const char* n : {"Rectangle", "Circle", "Oval", "Rounded rectangle", "Diamond", "Hexagon",
+                        "Star", "Heart"})
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(shape), n);
+  gtk_combo_box_set_active(GTK_COMBO_BOX(shape), static_cast<int>(shape_));
   GtkWidget* mirror = gtk_switch_new();
   gtk_switch_set_active(GTK_SWITCH(mirror), mirror_);
   GtkWidget* rescan = gtk_button_new_with_label("Rescan cameras");
@@ -259,8 +382,8 @@ GtkWidget* CameraOverlay::build_page() {
   gtk_label_set_line_wrap(GTK_LABEL(note_), TRUE);
   gtk_label_set_max_width_chars(GTK_LABEL(note_), 42);
 
-  for (GtkWidget* w : {row("Show my camera", switch_), row("Camera", combo_), row("Size", scale_),
-                       row("Position", pos), row("Mirror", mirror), rescan, note_})
+  for (GtkWidget* w : {row("Show my camera", switch_), row("Camera", combo_), row("Shape", shape),
+                       row("Size", scale_), row("Position", pos), row("Mirror", mirror), rescan, note_})
     gtk_box_pack_start(GTK_BOX(page), w, FALSE, FALSE, 0);
 
   g_signal_connect(combo_, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
@@ -284,6 +407,17 @@ GtkWidget* CameraOverlay::build_page() {
   g_signal_connect(scale_, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
     auto* self = static_cast<CameraOverlay*>(d);
     self->resize(int(gtk_range_get_value(r)));
+    if (!self->dragged_) self->place();
+    self->save();
+  }), this);
+  g_signal_connect(shape, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
+    auto* self = static_cast<CameraOverlay*>(d);
+    self->shape_ = static_cast<CameraShape>(std::max(0, gtk_combo_box_get_active(c)));
+    self->resize(self->width_);
+    if (self->view_) {
+      self->update_window_shape();   // the size may be unchanged, so update explicitly
+      gtk_widget_queue_draw(self->view_);
+    }
     if (!self->dragged_) self->place();
     self->save();
   }), this);
