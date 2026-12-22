@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#border-styles--padding">Border Styles</a> ·
   <a href="#camera-shape-gallery">Camera Shapes</a> ·
   <a href="#zoom-in--zoom-out-effects">Zoom Effects</a> ·
   <a href="#install-ubuntu--debian">Install</a> ·
@@ -38,6 +39,20 @@
 - Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
 - MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality
 - Optional mouse cursor, recording timer and status indicator
+
+### Border Styles & Padding
+
+Make your recordings look polished without opening a video editor.
+
+- Choose from a collection of cool border designs.
+- Add padding around your screen so the content has room to breathe.
+- Get a clean, presentation-ready look for tutorials, demos and social posts.
+
+<p align="center">
+  <a href="data/design.png"><img src="data/design.png" width="100%" alt="Wiki-Record border styles and padding selection"></a>
+</p>
+
+<p align="center"><b>Click the image to view it in full size.</b></p>
 
 ### Camera overlay
 
@@ -174,6 +189,7 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 | Pause / Resume | Yes | No | Yes | Yes |
 | Mic + system audio | Yes | Limited | Yes | Yes |
 | Webcam overlay | Yes, 8 shapes | No | Yes | No |
+| Border styles + padding | Yes, built-in | No | Via scene setup | No |
 | Zoom In / Zoom Out Effects | Yes, built-in | No | Via scene/transformation setup | No |
 | Automatic Smart Zoom | Yes (X11) | No | Via plugins/setup | No |
 | Output formats | MP4, MKV | WebM | Many | Many |
