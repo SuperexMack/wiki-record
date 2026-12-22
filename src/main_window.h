@@ -10,6 +10,7 @@
 #include "zoom_tracker.h"
 #include "zoom_export.h"
 #include "camera.h"
+#include "border.h"
 #include <memory>
 
 namespace wr {
@@ -86,6 +87,8 @@ class MainWindow {
   std::unique_ptr<Tray> tray_;
   Shortcuts shortcuts_;
   CameraOverlay camera_;
+  BorderDesigner border_;
+  double content_scale_ = 1.0; 
   bool quit_after_ = false;
 };
 

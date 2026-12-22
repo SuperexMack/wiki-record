@@ -31,6 +31,7 @@ add_executable(wiki-record
   src/zoom_tracker.cpp
   src/zoom_export.cpp
   src/camera.cpp
+  src/border.cpp
 )
 
 target_include_directories(wiki-record PRIVATE

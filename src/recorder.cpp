@@ -1,4 +1,5 @@
 #include "recorder.h"
+#include "border.h"
 #include <glib/gstdio.h>
 #include <unistd.h>
 #include <algorithm>
@@ -80,8 +81,11 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
           " ! video/x-raw,framerate=" + std::to_string(fps) + "/1";
   }
 
+  // The border is drawn on BGRx frames before they are converted for the encoder.
+  const std::string border = o.border_style >= 0
+      ? " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=border" : "";
   std::string enc =
-      " ! queue leaky=downstream max-size-buffers=8 max-size-bytes=0 max-size-time=0"
+      " ! queue leaky=downstream max-size-buffers=8 max-size-bytes=0 max-size-time=0" + border +
       " ! videoconvert ! video/x-raw,format=I420"
       " ! x264enc tune=zerolatency speed-preset=ultrafast pass=quant quantizer=" +
       std::to_string(quantizer_for(o.quality)) + " key-int-max=" + std::to_string(fps * 2) +
@@ -143,6 +147,7 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
     if (wayland_) screencast_close(cast_);
     return false;
   }
+  if (opts_.border_style >= 0) attach_border(pipeline_, opts_.border_style);
   GstBus* bus = gst_element_get_bus(pipeline_);
   bus_watch_ = gst_bus_add_watch(bus, bus_cb, this);
   gst_object_unref(bus);

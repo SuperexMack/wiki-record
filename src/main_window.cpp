@@ -11,6 +11,23 @@ namespace {
 
 const double kZoomLevels[3] = {1.5, 2.0, 2.5};
 
+// Size of the screen inside the video frame for the current recording (1.0 = no border).
+double g_content_scale = 1.0;
+
+// Reads the same padding value that the border renderer uses.
+double border_content_scale() {
+  int padding = 8;
+  gchar* path = g_build_filename(g_get_user_config_dir(), "wiki-record", "border.ini", nullptr);
+  GKeyFile* kf = g_key_file_new();
+  if (g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, nullptr) &&
+      g_key_file_has_key(kf, "border", "padding", nullptr)) {
+    padding = std::clamp(g_key_file_get_integer(kf, "border", "padding", nullptr), 3, 18);
+  }
+  g_key_file_free(kf);
+  g_free(path);
+  return 1.0 - 2.0 * padding / 100.0;
+}
+
 const char* kCss = R"CSS(
 window.wr, .wr { background: #0f1012; color: #e6e6e8; font-family: "Inter", "Cantarell", "Noto Sans", sans-serif; font-size: 13px; }
 headerbar.wr { background: #0f1012; border-bottom: 1px solid #1f2024; box-shadow: none; min-height: 44px; }
@@ -146,6 +163,7 @@ void MainWindow::build_ui() {
     return monitors_.empty() ? Rect{} : monitors_[selected_monitor()];
   };
   gtk_stack_add_titled(GTK_STACK(stack_), camera_.build_page(), "camera", "Camera");
+  gtk_stack_add_titled(GTK_STACK(stack_), border_.build_page(), "design", "Design");
   gtk_stack_add_titled(GTK_STACK(stack_), build_library_page(), "library", "Recent");
   gtk_stack_add_titled(GTK_STACK(stack_), build_settings_page(), "settings", "Settings");
   g_signal_connect(stack_, "notify::visible-child-name",
@@ -629,6 +647,21 @@ bool MainWindow::tick() {
 bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
   if (camera_.used_in_recording()) return false;
   if (!cfg_.auto_zoom || session_is_wayland() || log.clicks.empty()) return false;
+
+  // With a border, the screen is scaled down and centred in the frame,
+  // so move the click and cursor positions to match.
+  ZoomLog mapped = log;
+  const double k = g_content_scale;
+  const double offset = (1.0 - k) / 2.0;
+  for (auto& c : mapped.clicks) {
+    c.x = offset + c.x * k;
+    c.y = offset + c.y * k;
+  }
+  for (auto& m : mapped.moves) {
+    m.x = offset + m.x * k;
+    m.y = offset + m.y * k;
+  }
+
   size_t dot = path.find_last_of('.');
   std::string base = dot == std::string::npos ? path : path.substr(0, dot);
   std::string ext = dot == std::string::npos ? "" : path.substr(dot);
@@ -636,7 +669,7 @@ bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
   bool mkv = ext == ".mkv";
   std::string err;
   bool started = zoom_export_.start(
-      path, out, mkv, log, kZoomLevels[std::clamp(cfg_.zoom_level, 0, 2)], cfg_.quality,
+      path, out, mkv, mapped, kZoomLevels[std::clamp(cfg_.zoom_level, 0, 2)], cfg_.quality,
       [this, path, out](bool ok, const std::string& e) {
         if (ok) {
           if (!cfg_.keep_original) g_remove(path.c_str());
@@ -681,6 +714,8 @@ void MainWindow::start_recording() {
   o.mic_device = cfg_.mic_device;
   o.system_audio = cfg_.system_audio && audio_ok_;
   o.system_device = cfg_.system_device.empty() ? default_system_name() : cfg_.system_device;
+  o.border_style = border_.active_style();
+  g_content_scale = o.border_style >= 0 ? border_content_scale() : 1.0;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mic_mute_), FALSE);
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sys_mute_), FALSE);
   std::string err;

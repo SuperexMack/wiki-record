@@ -23,6 +23,7 @@ struct RecordOptions {
   std::string mic_device;
   bool system_audio = false;
   std::string system_device;
+  int border_style = -1;       // -1 = no border
 };
 
 enum class RecState { Idle, Recording, Paused, Stopping };
