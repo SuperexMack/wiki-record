@@ -4,7 +4,7 @@ Thank you for your interest in contributing to Wiki-Record! This document explai
 
 Wiki-Record is a lightweight C++17 screen recorder and screenshot tool built with GTK3 and GStreamer for Linux. Contributions of all sizes are welcome, whether they fix bugs, improve the user interface, add features, improve documentation, or help with testing.
 
-By contributing, you agree to follow the guidelines in this document and respect the project's MIT license.
+By contributing, you agree to follow the guidelines in this document and respect the project's Non-Commercial license (selling this project is strictly prohibited, and violation will lead to legal action).
 
 ---
 
@@ -248,7 +248,7 @@ PREFIX=/custom/path ./uninstall.sh
 wiki-record/
 ├── CMakeLists.txt        # Build configuration and installation rules
 ├── CONTRIBUTING.md       # This guide
-├── LICENSE               # MIT license
+├── LICENSE               # Non-Commercial license (selling prohibited)
 ├── README.md             # User-facing documentation
 ├── BUILD_STATUS.md       # Current build/test status and known gaps
 ├── install.sh            # Dependency, build, and install helper
@@ -400,7 +400,7 @@ Prefer the C++ standard library and libraries already used by the project, such 
 
 ### 18. Respect the project's license and Code of Conduct
 
-Wiki-Record is licensed under the MIT license. Only submit work you created or work that is compatible with the project's license. Preserve copyright and license notices. Follow the project's Code of Conduct and these behavioral expectations in all project spaces, including issues, pull requests, and discussions.
+Wiki-Record is licensed under the Non-Commercial license. Only submit work you created or work that is compatible with the project's license. Preserve copyright and license notices. Selling, reselling, or any commercial use of this project without prior written permission from the author is strictly prohibited, and violators will face legal action. Follow the project's Code of Conduct and these behavioral expectations in all project spaces, including issues, pull requests, and discussions.
 
 ### 19. Give proper credit to other contributors
 
@@ -512,4 +512,4 @@ List any known limitations, follow-up work, or open questions.
 
 ## License
 
-By contributing to Wiki-Record, you agree that your contributions will be licensed under the MIT license. See [`LICENSE`](LICENSE) for details.
+By contributing to Wiki-Record, you agree that your contributions will be licensed under the project's Non-Commercial license, and you confirm that the work you submit is your own or that you have permission to contribute it. Selling or commercially exploiting this project or your contributions without prior written permission from the author is strictly prohibited. See [`LICENSE`](LICENSE) for details.
