@@ -254,6 +254,6 @@ Made with ❤️ by **[Mohit Sati](https://x.com/mohitsatitwt)**.
 
 **Non-Commercial License All Rights Reserved.** Copyright (c) 2026 Mohit Sati (SuperexMack).
 
-** YOU CANNOT SELL THIS PROJECT.** Commercial use, selling, reselling, sublicensing, or any kind of monetization (paid products, paid support, paid hosting, paid versions, etc.) is strictly prohibited without prior written permission from the author. If anyone does this **without asking permission**, it is copyright infringement and **legal action (case) will be taken** against them.
+**YOU CANNOT SELL THIS PROJECT.** Commercial use, selling, reselling, sublicensing, or any kind of monetization (paid products, paid support, paid hosting, paid versions, etc.) is strictly prohibited without prior written permission from the author. If anyone does this **without asking permission**, it is copyright infringement and **legal action (case) will be taken** against them.
 
 Free to use only for personal, educational, and non-commercial purposes. See [`LICENSE`](LICENSE) for the full terms. For commercial permission, contact **Mohit Sati** unilexerox@gmail.com / GitHub @SuperexMack.
