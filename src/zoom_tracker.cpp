@@ -20,7 +20,9 @@ bool ZoomTracker::start(const Rect& area, Clock clock, Gate gate) {
   was_down_ = false;
   last_move_t_ = -1;
   last_x_ = last_y_ = -1;
-  timer_ = g_timeout_add(12, poll_cb, this);
+  last_in_x_ = last_in_y_ = 0.5;
+  have_in_ = false;
+  timer_ = g_timeout_add(10, poll_cb, this);
   return true;
 }
 
@@ -59,12 +61,20 @@ void ZoomTracker::poll() {
   double nx = (x - area_.x) / area_.w;
   double ny = (y - area_.y) / area_.h;
   bool inside = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
-  double cx = std::clamp(nx, 0.0, 1.0);
-  double cy = std::clamp(ny, 0.0, 1.0);
-  if (down && !was_down_ && inside) log_.clicks.push_back({t, cx, cy});
+  if (inside) {
+    last_in_x_ = std::clamp(nx, 0.0, 1.0);
+    last_in_y_ = std::clamp(ny, 0.0, 1.0);
+    have_in_ = true;
+  }
+  if (inside && down && !was_down_) log_.clicks.push_back({t, last_in_x_, last_in_y_});
   was_down_ = down;
+  if (!have_in_) return;
+  // If the pointer leaves the recorded area, keep the camera at the last
+  // in-frame position instead of dragging it toward an edge.
+  double cx = last_in_x_;
+  double cy = last_in_y_;
   bool moved = cx != last_x_ || cy != last_y_;
-  if ((moved && t - last_move_t_ >= 0.03) || t - last_move_t_ >= 0.25) {
+  if ((moved && t - last_move_t_ >= 0.016) || t - last_move_t_ >= 0.20) {
     log_.moves.push_back({t, cx, cy});
     last_move_t_ = t;
     last_x_ = cx;

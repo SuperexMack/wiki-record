@@ -9,13 +9,17 @@ namespace wr {
 
 namespace {
 
-constexpr double kLead = 0.35;
-constexpr double kIn = 0.6;
-constexpr double kOut = 0.85;
-constexpr double kHold = 1.3;
-constexpr double kMergeGap = 0.5;
-constexpr double kDead = 0.5;
-constexpr double kTau = 0.2;
+// Timing of the smart-zoom camera. The click itself is the anchor: the zoom
+// starts gently just before the click, reaches full level shortly after it,
+// holds the focus, then glides back to the full frame.
+constexpr double kLead = 0.25;       // anticipation before a click (seconds)
+constexpr double kZoomIn = 0.45;     // zoom in duration
+constexpr double kHold = 1.20;       // hold at full zoom after the last click
+constexpr double kZoomOut = 0.65;    // zoom out duration
+constexpr double kMergeGap = 0.30;   // combine nearby clicks without dipping out
+constexpr double kDeadZone = 0.16;   // cursor free zone, fraction of visible frame
+constexpr double kFollowOmega = 12.0;  // critically damped follow stiffness
+constexpr double kMaxStep = 0.20;    // cap for huge frame gaps
 
 std::string quote(const std::string& s) {
   std::string o = "\"";
@@ -38,9 +42,22 @@ int quantizer_for(int quality) {
   return q[std::clamp(quality, 0, 2)];
 }
 
+// Smootherstep (C2 continuous): zero velocity and acceleration at both ends.
 double ease(double v) {
   v = std::clamp(v, 0.0, 1.0);
   return v * v * v * (v * (v * 6 - 15) + 10);
+}
+
+// Exact integration of a critically damped spring for a constant target.
+// This is frame-rate independent and never overshoots, so the camera pans
+// smoothly even when frames are dropped or exported at a different FPS.
+void spring_step(double& x, double& v, double target, double dt, double omega) {
+  if (dt <= 0.0) return;
+  double d = x - target;
+  double e = std::exp(-omega * dt);
+  double c = v + omega * d;
+  x = target + (d + c * dt) * e;
+  v = (v - omega * c * dt) * e;
 }
 
 }  // namespace
@@ -49,57 +66,86 @@ class ZoomCamera {
  public:
   ZoomCamera(const ZoomLog& log, double level) : moves_(log.moves), level_(std::max(1.0, level)) {
     std::vector<ClickEvent> clicks = log.clicks;
-    std::sort(clicks.begin(), clicks.end(), [](const ClickEvent& a, const ClickEvent& b) { return a.t < b.t; });
     std::sort(moves_.begin(), moves_.end(),
               [](const PointerSample& a, const PointerSample& b) { return a.t < b.t; });
+    std::sort(clicks.begin(), clicks.end(),
+              [](const ClickEvent& a, const ClickEvent& b) { return a.t < b.t; });
     for (const auto& c : clicks) {
       double s = std::max(0.0, c.t - kLead);
-      double e = c.t + kHold + kOut;
+      double e = c.t + kHold + kZoomOut;
       if (!segs_.empty() && s <= segs_.back().e + kMergeGap) {
+        // Keep the zoom engaged while the user is clicking in quick succession.
         segs_.back().e = std::max(segs_.back().e, e);
+        segs_.back().clicks.push_back(c);
       } else {
-        segs_.push_back({s, e, c.t, c.x, c.y});
+        Segment sg;
+        sg.s = s;
+        sg.e = e;
+        sg.first = c.t;
+        sg.fx = c.x;
+        sg.fy = c.y;
+        sg.clicks.push_back(c);
+        segs_.push_back(std::move(sg));
       }
     }
   }
 
   void at(double t, double& zoom, double& cx, double& cy) {
-    int idx = -1;
-    for (size_t i = 0; i < segs_.size(); ++i) {
-      if (t < segs_[i].s) break;
-      if (t < segs_[i].e) { idx = int(i); break; }
-    }
+    int idx = find_segment(t);
     if (idx < 0) {
       active_ = -1;
       last_t_ = t;
-      zoom = 1;
+      zoom = 1.0;
       cx = cy = 0.5;
       return;
     }
     const Segment& sg = segs_[idx];
     if (active_ != idx) {
       active_ = idx;
+      next_click_ = 0;
       ax_ = sx_ = sg.fx;
       ay_ = sy_ = sg.fy;
+      vx_ = vy_ = 0.0;
       last_t_ = t;
     }
-    double dt = std::clamp(t - last_t_, 0.0, 0.25);
+    double dt = (t >= last_t_) ? std::clamp(t - last_t_, 0.0, kMaxStep) : 0.0;
     last_t_ = t;
-    if (t >= sg.first) {
-      double px, py;
-      cursor(t, px, py);
-      double m = 0.5 / level_ * kDead;
-      ax_ = std::clamp(ax_, px - m, px + m);
-      ay_ = std::clamp(ay_, py - m, py + m);
-    }
-    double a = 1.0 - std::exp(-dt / kTau);
-    sx_ += (ax_ - sx_) * a;
-    sy_ += (ay_ - sy_) * a;
-    double w;
-    if (t < sg.s + kIn) w = ease((t - sg.s) / kIn);
-    else if (t > sg.e - kOut) w = ease((sg.e - t) / kOut);
-    else w = 1.0;
+
+    double w = 1.0;
+    if (t < sg.s + kZoomIn) w = ease((t - sg.s) / kZoomIn);
+    else if (t > sg.e - kZoomOut) w = ease((sg.e - t) / kZoomOut);
+    w = std::clamp(w, 0.0, 1.0);
     zoom = 1.0 + (level_ - 1.0) * w;
+
+    // Focus target. Before the click it stays pinned to the click point; after
+    // the click it follows the cursor through a soft dead zone so small hand
+    // movements do not make the camera swim, while leaving the frame stays safe.
+    double tx = sg.fx, ty = sg.fy;
+    if (t >= sg.first) {
+      double m = kDeadZone / zoom;
+      while (next_click_ < sg.clicks.size() && sg.clicks[next_click_].t <= t) {
+        const ClickEvent& c = sg.clicks[next_click_++];
+        ax_ = std::clamp(ax_, c.x - m, c.x + m);
+        ay_ = std::clamp(ay_, c.y - m, c.y + m);
+      }
+      if (!moves_.empty()) {
+        double px, py;
+        cursor(t, px, py);
+        ax_ = std::clamp(ax_, px - m, px + m);
+        ay_ = std::clamp(ay_, py - m, py + m);
+      }
+      tx = ax_;
+      ty = ay_;
+    } else {
+      ax_ = tx;
+      ay_ = ty;
+    }
+
+    // Spring the actual camera toward the target. Centering is blended by the
+    // zoom weight so the move starts from the middle of the full frame and
+    // returns there smoothly on zoom-out.
+    spring_step(sx_, vx_, tx, dt, kFollowOmega);
+    spring_step(sy_, vy_, ty, dt, kFollowOmega);
     cx = 0.5 + (sx_ - 0.5) * w;
     cy = 0.5 + (sy_ - 0.5) * w;
     double half = 0.5 / zoom;
@@ -109,17 +155,40 @@ class ZoomCamera {
 
  private:
   struct Segment {
-    double s, e, first, fx, fy;
+    double s = 0, e = 0, first = 0, fx = 0.5, fy = 0.5;
+    std::vector<ClickEvent> clicks;
   };
 
-  void cursor(double t, double& x, double& y) {
+  int find_segment(double t) const {
+    int lo = 0, hi = int(segs_.size()) - 1, found = -1;
+    while (lo <= hi) {
+      int mid = (lo + hi) / 2;
+      if (t < segs_[mid].s) {
+        hi = mid - 1;
+      } else if (t >= segs_[mid].e) {
+        lo = mid + 1;
+      } else {
+        found = mid;
+        break;
+      }
+    }
+    return found;
+  }
+
+  void cursor(double t, double& x, double& y) const {
     if (moves_.empty()) { x = y = 0.5; return; }
-    if (move_idx_ >= moves_.size() || moves_[move_idx_].t > t) move_idx_ = 0;
-    while (move_idx_ + 1 < moves_.size() && moves_[move_idx_ + 1].t <= t) ++move_idx_;
-    const PointerSample& a = moves_[move_idx_];
-    if (move_idx_ + 1 >= moves_.size() || t <= a.t) { x = a.x; y = a.y; return; }
-    const PointerSample& b = moves_[move_idx_ + 1];
-    double k = std::clamp((t - a.t) / std::max(1e-6, b.t - a.t), 0.0, 1.0);
+    if (t <= moves_.front().t) { x = moves_.front().x; y = moves_.front().y; return; }
+    if (t >= moves_.back().t) { x = moves_.back().x; y = moves_.back().y; return; }
+    size_t lo = 0, hi = moves_.size() - 1;
+    while (lo + 1 < hi) {
+      size_t mid = (lo + hi) / 2;
+      if (moves_[mid].t <= t) lo = mid;
+      else hi = mid;
+    }
+    const PointerSample& a = moves_[lo];
+    const PointerSample& b = moves_[hi];
+    double span = b.t - a.t;
+    double k = span > 1e-6 ? std::clamp((t - a.t) / span, 0.0, 1.0) : 1.0;
     x = a.x + (b.x - a.x) * k;
     y = a.y + (b.y - a.y) * k;
   }
@@ -127,9 +196,10 @@ class ZoomCamera {
   std::vector<Segment> segs_;
   std::vector<PointerSample> moves_;
   double level_;
-  size_t move_idx_ = 0;
   int active_ = -1;
-  double ax_ = 0.5, ay_ = 0.5, sx_ = 0.5, sy_ = 0.5, last_t_ = 0;
+  size_t next_click_ = 0;
+  double ax_ = 0.5, ay_ = 0.5, sx_ = 0.5, sy_ = 0.5;
+  double vx_ = 0.0, vy_ = 0.0, last_t_ = 0.0;
 };
 
 ZoomExporter::ZoomExporter() = default;

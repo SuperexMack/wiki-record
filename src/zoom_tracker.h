@@ -45,6 +45,8 @@ class ZoomTracker {
   bool was_down_ = false;
   double last_move_t_ = -1;
   double last_x_ = -1, last_y_ = -1;
+  double last_in_x_ = 0.5, last_in_y_ = 0.5;
+  bool have_in_ = false;
 };
 
 }  // namespace wr
