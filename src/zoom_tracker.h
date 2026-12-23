@@ -23,6 +23,7 @@ class ZoomTracker {
  public:
   using Clock = std::function<double()>;
   using Gate = std::function<bool()>;
+  using ClickListener = std::function<void(const ClickEvent&)>;
 
   ZoomTracker() = default;
   ~ZoomTracker();
@@ -32,6 +33,7 @@ class ZoomTracker {
   bool start(const Rect& area, Clock clock, Gate gate);
   ZoomLog stop();
   bool running() const { return timer_ != 0; }
+  ClickListener on_click;
 
  private:
   static gboolean poll_cb(gpointer self);

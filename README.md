@@ -25,6 +25,7 @@
   <a href="#camera-shape-gallery">Camera Shapes</a> ·
   <a href="#zoom-in--zoom-out-effects">Zoom Effects</a> ·
   <a href="#install-ubuntu--debian">Install</a> ·
+  <a href="#contribution-guidelines">Contribution Guidelines</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
@@ -35,10 +36,10 @@
 
 ### Recording
 
-- Full-screen recording, display selection (X11) and custom region (drag, move, resize, live W×H)
+- Full-screen recording, display selection (X11) and custom region (drag, move, resize, live W×H).
 - Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
-- MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality
-- Optional mouse cursor, recording timer and status indicator
+- MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality.
+- Optional mouse cursor, recording timer and status indicator.
 
 ### Border Styles & Padding
 
@@ -56,11 +57,11 @@ Make your recordings look polished without opening a video editor.
 
 ### Camera overlay
 
-- Floating webcam window that is recorded along with your screen
-- **8 shapes:** Rectangle, Circle, Oval, Rounded rectangle, Diamond, Hexagon, Star, Heart
-- Drag to move, scroll to resize, right-click to close
-- Position presets, size control and mirror mode
-- Capped at 640×480 and 15 FPS to stay light
+- Floating webcam window that is recorded along with your screen.
+- **8 shapes:** Rectangle, Circle, Oval, Rounded rectangle, Diamond, Hexagon, Star, Heart.
+- Drag to move, scroll to resize, right-click to close.
+- Position presets, size control and mirror mode.
+- Capped at 640×480 and 15 FPS to stay light.
 
 ### Camera shape gallery
 
@@ -98,14 +99,17 @@ Customize your webcam appearance with different camera overlay shapes.
 
 ### Audio
 
-- Microphone, system audio, both mixed, or video only
-- Device selection and live mute buttons
+- Microphone, system audio, both mixed, or video only.
+- Optional mouse click sound effect mixed into recordings, with an on/off toggle in Settings.
+- **Click Pop Sound:** Adds a subtle pop sound whenever you click during a recording, making tutorials, walkthroughs and screen demonstrations more interactive.
+- Enable or disable click sounds anytime from Settings, depending on your preference.
+- Device selection and live mute buttons.
 
 ### Screenshots and more
 
-- PNG screenshots of the full screen or a region, with **Capture** / **Cancel**
-- Recent recordings list and settings page
-- Tray icon (when available), close to tray, global shortcuts on X11
+- PNG screenshots of the full screen or a region, with **Capture** / **Cancel**.
+- Recent recordings list and settings page.
+- Tray icon (when available), close to tray, global shortcuts on X11.
 
 ## Install (Ubuntu / Debian)
 
@@ -133,14 +137,44 @@ cmake -S . -B build && cmake --build build -j$(nproc) && ./build/wiki-record
 
 Add `--user` if you installed with `--user`.
 
+## Contribution Guidelines
+
+Contributions are welcome! To keep the project consistent and collaboration smooth, please follow these guidelines:
+
+1. Always read `CONTRIBUTING.md` before contributing.
+2. Check existing issues before opening a new one.
+3. Discuss major changes with the maintainers before implementation.
+4. Wait for a maintainer to review an issue and explicitly give you the go-ahead before starting work on it.
+5. Keep each pull request focused on one specific change.
+6. Follow the project's coding conventions.
+7. Write clear and meaningful commit messages.
+8. Test your changes before submitting a pull request.
+9. Do not break existing functionality.
+10. Write a clear pull request description explaining what changed, why it was changed, and how it was implemented.
+11. Do not include unrelated changes in a pull request.
+12. Be respectful toward maintainers and contributors.
+13. Do not spam maintainers with requests for reviews or merges.
+14. Address review comments properly.
+15. Do not push directly to `main` or `master` without permission.
+16. Do not self-merge pull requests without permission.
+17. Avoid introducing unnecessary dependencies.
+18. Respect the project's license and Code of Conduct.
+19. Give proper credit to other contributors.
+20. Keep your fork and feature branch up to date.
+21. Resolve merge conflicts before requesting a review.
+22. Do not create duplicate pull requests for the same issue.
+23. Do not force-push or rewrite shared branch history without a valid reason or permission.
+24. Respect the maintainers' final decisions.
+25. Prioritize quality over quantity. Focus on meaningful contributions rather than increasing your contribution count.
+
 ## Shortcuts
 
-| Keys       | Action                               |
-| ---------- | ------------------------------------ |
+| Keys | Action |
+|---|---|
 | Ctrl+Alt+S | Screenshot (opens the area selector) |
-| Ctrl+Alt+R | Open the recording controls          |
-| Ctrl+Alt+P | Pause / Resume                       |
-| Ctrl+Alt+Q | Stop recording                       |
+| Ctrl+Alt+R | Open the recording controls |
+| Ctrl+Alt+P | Pause / Resume |
+| Ctrl+Alt+Q | Stop recording |
 
 - **X11:** shortcuts work globally, even when the window is minimized.
 - **Wayland:** they work only while the Wiki-Record window is focused. For global use, add custom shortcuts in your desktop settings that run these commands:
@@ -161,11 +195,11 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 
 ## Files
 
-| What            | Where                                           |
-| --------------- | ----------------------------------------------- |
-| Recordings      | `~/Videos/Wiki-Record` (changeable in Settings) |
-| Settings        | `~/.config/wiki-record/config.ini`              |
-| Camera settings | `~/.config/wiki-record/camera.ini`              |
+| What | Where |
+|---|---|
+| Recordings | `~/Videos/Wiki-Record` (changeable in Settings) |
+| Settings | `~/.config/wiki-record/config.ini` |
+| Camera settings | `~/.config/wiki-record/camera.ini` |
 
 **Tip for older machines:** use 24 or 30 FPS, Low/Medium quality, and MKV if you want a recording that survives a crash.
 
@@ -192,6 +226,7 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 | Border styles + padding | Yes, built-in | No | Via scene setup | No |
 | Zoom In / Zoom Out Effects | Yes, built-in | No | Via scene/transformation setup | No |
 | Automatic Smart Zoom | Yes (X11) | No | Via plugins/setup | No |
+| Mouse click sound effects | Yes, toggle in Settings | No | Via plugins/setup | No |
 | Output formats | MP4, MKV | WebM | Many | Many |
 | Wayland | Untested on real hardware | Yes | Yes | No |
 | Streaming and scenes | No | No | Yes | No |

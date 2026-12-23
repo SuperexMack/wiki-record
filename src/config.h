@@ -17,6 +17,7 @@ struct Config {
   bool auto_zoom = true;
   int zoom_level = 1;
   bool keep_original = true;
+  bool click_sound = true;
 
   static Config load();
   void save() const;

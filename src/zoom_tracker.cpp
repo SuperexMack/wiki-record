@@ -66,7 +66,11 @@ void ZoomTracker::poll() {
     last_in_y_ = std::clamp(ny, 0.0, 1.0);
     have_in_ = true;
   }
-  if (inside && down && !was_down_) log_.clicks.push_back({t, last_in_x_, last_in_y_});
+  if (inside && down && !was_down_) {
+    ClickEvent c{t, last_in_x_, last_in_y_};
+    log_.clicks.push_back(c);
+    if (on_click) on_click(c);
+  }
   was_down_ = down;
   if (!have_in_) return;
   // If the pointer leaves the recorded area, keep the camera at the last

@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 #include "portal.h"
+#include "click_sound.h"
 
 namespace wr {
 
@@ -23,6 +24,7 @@ struct RecordOptions {
   std::string mic_device;
   bool system_audio = false;
   std::string system_device;
+  bool click_sound = false;    // add synthesized mouse-click sounds
   int border_style = -1;       // -1 = no border
 };
 
@@ -40,6 +42,7 @@ class Recorder {
 
   void set_mic_muted(bool m);
   void set_system_muted(bool m);
+  void trigger_click_sound();
 
   RecState state() const { return state_; }
   double elapsed() const;
@@ -52,14 +55,22 @@ class Recorder {
  private:
   static gboolean bus_cb(GstBus*, GstMessage* msg, gpointer self);
   static gboolean stop_timeout_cb(gpointer self);
+  static gboolean click_timer_cb(gpointer self);
+  void push_click_audio();
+  void end_click_audio();
+  void cleanup_click_audio();
   void handle_message(GstMessage* msg);
   void finish(bool ok, const std::string& err);
   void set_state(RecState s);
   std::string build_description(const RecordOptions& o, std::string& err);
 
   GstElement* pipeline_ = nullptr;
+  GstElement* click_src_ = nullptr;
   guint bus_watch_ = 0;
   guint stop_timer_ = 0;
+  guint click_timer_ = 0;
+  int64_t click_samples_ = 0;
+  ClickSynth click_synth_;
   RecState state_ = RecState::Idle;
   RecordOptions opts_;
   ScreenCastSession cast_;

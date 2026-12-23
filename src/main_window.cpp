@@ -109,6 +109,7 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
     gtk_window_present(GTK_WINDOW(win_));
     if (quit_after_) g_application_quit(G_APPLICATION(app_));
   };
+  zoom_tracker_.on_click = [this](const ClickEvent&) { recorder_.trigger_click_sound(); };
   recorder_.on_finished = [this](const std::string& p) {
     ZoomLog log = zoom_tracker_.stop();
     gchar* b = g_path_get_basename(p.c_str());
@@ -440,6 +441,33 @@ GtkWidget* MainWindow::build_settings_page() {
   }
   gtk_box_pack_start(GTK_BOX(page), zcard, FALSE, FALSE, 0);
 
+  GtkWidget* cs_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  add_class(cs_card, "card");
+  gtk_box_pack_start(GTK_BOX(cs_card), css_label("CLICK SOUND", "section"), FALSE, FALSE, 0);
+
+  GtkWidget* cs_sw = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(cs_sw), cfg_.click_sound);
+  g_signal_connect(cs_sw, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.click_sound = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+    self->refresh_ui();
+  }), this);
+  gtk_box_pack_start(GTK_BOX(cs_card), labeled_row("Click sound in recording", cs_sw), FALSE, FALSE, 0);
+
+  GtkWidget* cs_note = css_label(session_is_wayland()
+                                     ? "Click sound is unavailable on Wayland because global mouse clicks cannot be read."
+                                     : "Plays a soft mouse-click effect in the recording whenever you click.",
+                                 "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(cs_note), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(cs_note), 42);
+  gtk_box_pack_start(GTK_BOX(cs_card), cs_note, FALSE, FALSE, 0);
+  if (session_is_wayland()) {
+    gtk_widget_set_sensitive(cs_card, FALSE);
+    gtk_widget_set_tooltip_text(cs_card, "Click sound needs an X11 session");
+  }
+  gtk_box_pack_start(GTK_BOX(page), cs_card, FALSE, FALSE, 0);
+
   GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   add_class(acard, "card");
   gtk_box_pack_start(GTK_BOX(acard), css_label("AUDIO DEVICES", "section"), FALSE, FALSE, 0);
@@ -619,9 +647,14 @@ void MainWindow::refresh_ui() {
   if (s == RecState::Recording) { gtk_style_context_add_class(dc, "rec"); set_status("Recording"); }
   else if (s == RecState::Paused) { gtk_style_context_add_class(dc, "paused"); set_status("Paused"); }
   else if (s == RecState::Stopping) set_status("Saving…");
-  bool zoom_on = cfg_.auto_zoom && !session_is_wayland();
+  bool x11 = !session_is_wayland();
+  bool zoom_on = cfg_.auto_zoom && x11;
+  bool click_on = cfg_.click_sound && x11;
+  std::string extras;
+  if (zoom_on) extras += " · Smart zoom";
+  if (click_on) extras += " · Click sound";
   gchar* h = g_strdup_printf("%s · %d FPS · %s%s", cfg_.output_dir.c_str(), cfg_.fps,
-                             cfg_.format == "mp4" ? "MP4" : "MKV", zoom_on ? " · Smart zoom" : "");
+                             cfg_.format == "mp4" ? "MP4" : "MKV", extras.c_str());
   gtk_label_set_text(GTK_LABEL(hint_), h);
   g_free(h);
 }
@@ -714,6 +747,7 @@ void MainWindow::start_recording() {
   o.mic_device = cfg_.mic_device;
   o.system_audio = cfg_.system_audio && audio_ok_;
   o.system_device = cfg_.system_device.empty() ? default_system_name() : cfg_.system_device;
+  o.click_sound = cfg_.click_sound && !session_is_wayland();
   o.border_style = border_.active_style();
   g_content_scale = o.border_style >= 0 ? border_content_scale() : 1.0;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mic_mute_), FALSE);
@@ -725,7 +759,7 @@ void MainWindow::start_recording() {
     refresh_ui();
     return;
   }
-  if (cfg_.auto_zoom && !session_is_wayland()) {
+  if (!session_is_wayland() && (cfg_.auto_zoom || o.click_sound)) {
     zoom_tracker_.start(logical_area, [this]() { return recorder_.elapsed(); },
                         [this]() { return recorder_.state() == RecState::Recording; });
   }

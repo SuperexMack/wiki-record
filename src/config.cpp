@@ -55,6 +55,7 @@ Config Config::load() {
     c.auto_zoom = getb("auto_zoom", c.auto_zoom);
     c.zoom_level = geti("zoom_level", c.zoom_level);
     c.keep_original = getb("keep_original", c.keep_original);
+    c.click_sound = getb("click_sound", c.click_sound);
   }
   g_key_file_free(kf);
   if (c.fps < 5 || c.fps > 120) c.fps = 30;
@@ -80,6 +81,7 @@ void Config::save() const {
   g_key_file_set_boolean(kf, "main", "auto_zoom", auto_zoom);
   g_key_file_set_integer(kf, "main", "zoom_level", zoom_level);
   g_key_file_set_boolean(kf, "main", "keep_original", keep_original);
+  g_key_file_set_boolean(kf, "main", "click_sound", click_sound);
   gchar* dir = g_path_get_dirname(config_path().c_str());
   g_mkdir_with_parents(dir, 0700);
   g_free(dir);
