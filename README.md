@@ -139,9 +139,9 @@ Add `--user` if you installed with `--user`.
 
 ## Contribution Guidelines
 
-Contributions are welcome! To keep the project consistent and collaboration smooth, please follow these guidelines:
+Contributions are welcome! For project setup, build, install, uninstall, and detailed contribution instructions, read [`CONTRIBUTING.md`](CONTRIBUTING.md). To keep the project consistent and collaboration smooth, please also follow these guidelines:
 
-1. Always read `CONTRIBUTING.md` before contributing.
+1. Always read [`CONTRIBUTING.md`](CONTRIBUTING.md) before contributing.
 2. Check existing issues before opening a new one.
 3. Discuss major changes with the maintainers before implementation.
 4. Wait for a maintainer to review an issue and explicitly give you the go-ahead before starting work on it.
