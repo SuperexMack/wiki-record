@@ -32,7 +32,7 @@
 
 ---
 
-> ### ⚠️ LICENSE WARNING — DO NOT SELL THIS PROJECT
+> ### LICENSE WARNING DO NOT SELL THIS PROJECT
 > **Wiki-Record is NOT free for commercial use.**
 > You **cannot** sell, resell, sublicense, or make money from this project
 > or any modified version of it without prior written permission from the
@@ -252,8 +252,8 @@ Made with ❤️ by **[Mohit Sati](https://x.com/mohitsatitwt)**.
 
 ## License
 
-**Non-Commercial License — All Rights Reserved.** Copyright (c) 2026 Mohit Sati (SuperexMack).
+**Non-Commercial License All Rights Reserved.** Copyright (c) 2026 Mohit Sati (SuperexMack).
 
-**🚫 YOU CANNOT SELL THIS PROJECT.** Commercial use, selling, reselling, sublicensing, or any kind of monetization (paid products, paid support, paid hosting, paid versions, etc.) is strictly prohibited without prior written permission from the author. If anyone does this **without asking permission**, it is copyright infringement and **legal action (case) will be taken** against them.
+** YOU CANNOT SELL THIS PROJECT.** Commercial use, selling, reselling, sublicensing, or any kind of monetization (paid products, paid support, paid hosting, paid versions, etc.) is strictly prohibited without prior written permission from the author. If anyone does this **without asking permission**, it is copyright infringement and **legal action (case) will be taken** against them.
 
-Free to use only for personal, educational, and non-commercial purposes. See [`LICENSE`](LICENSE) for the full terms. For commercial permission, contact **Mohit Sati** — unilexerox@gmail.com / GitHub @SuperexMack.
+Free to use only for personal, educational, and non-commercial purposes. See [`LICENSE`](LICENSE) for the full terms. For commercial permission, contact **Mohit Sati** unilexerox@gmail.com / GitHub @SuperexMack.
