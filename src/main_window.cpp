@@ -916,6 +916,7 @@ std::string MainWindow::next_output_path(const char* ext) const {
 
 void MainWindow::set_status(const std::string& text, bool error) {
   gtk_label_set_text(GTK_LABEL(status_), text.c_str());
+  gtk_widget_set_tooltip_text(status_, error ? text.c_str() : nullptr);
   GtkStyleContext* c = gtk_widget_get_style_context(status_);
   if (error) { gtk_style_context_add_class(c, "error"); gtk_style_context_remove_class(c, "muted"); }
   else { gtk_style_context_remove_class(c, "error"); gtk_style_context_add_class(c, "muted"); }
