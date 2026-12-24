@@ -51,6 +51,18 @@ if [ "$RM_REC" -eq 1 ]; then
 fi
 if [ "$RM_SETTINGS" -eq 1 ]; then rm -rf -- "$CONF_DIR"; info "Deleted settings ($CONF_DIR)"; fi
 
+# Rule installed from Settings -> Grant input access (Wayland click sound).
+RULE="/etc/udev/rules.d/70-wiki-record-input.rules"
+if [ -f "$RULE" ]; then
+  if [ "$(id -u)" -eq 0 ]; then
+    rm -f "$RULE"
+    command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules >/dev/null 2>&1 || true
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo rm -f "$RULE" || true
+    command -v udevadm >/dev/null 2>&1 && sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+  fi
+fi
+
 info "Application removed."
 [ "$RM_SETTINGS" -eq 1 ] || info "Settings kept in $CONF_DIR"
 [ "$RM_REC" -eq 1 ] || info "Recordings kept (use --remove-recordings to delete them)"

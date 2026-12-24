@@ -30,6 +30,7 @@ add_executable(wiki-record
   src/main_window.cpp
   src/zoom_tracker.cpp
   src/zoom_export.cpp
+  src/evdev_click.cpp
   src/click_sound.cpp
   src/camera.cpp
   src/border.cpp
