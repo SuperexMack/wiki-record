@@ -12,9 +12,13 @@ struct ScreenCastSession {
   int fd = -1;
   unsigned node = 0;
   int width = 0, height = 0;   // stream size if the portal reports it
+  bool cursor_metadata = false;  // stream provides cursor position metadata
 };
 
-bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err);
+// `cursor_metadata` requests cursor position metadata instead of embedding the
+// cursor (smart zoom on Wayland). Falls back to show_cursor if unsupported.
+bool screencast_open(ScreenCastSession& s, bool show_cursor, bool cursor_metadata,
+                     std::string& err);
 void screencast_close(ScreenCastSession& s);
 
 // Screenshot portal: returns path of a PNG file (portal-owned) or empty on failure.

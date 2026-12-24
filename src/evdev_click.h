@@ -8,8 +8,9 @@ namespace wr {
 
 // Reads mouse-button presses directly from Linux evdev (/dev/input/event*).
 // Used on Wayland, where apps cannot poll the global pointer through GDK, to
-// trigger the click sound. Only button timing is reported; no pointer position
-// is available, so Smart Zoom stays X11-only.
+// trigger the click sound and log click timing for Smart Zoom. Only button
+// timing is reported here; pointer positions come from screen-cast cursor
+// metadata.
 class EvdevClickWatcher {
  public:
   using ClickListener = std::function<void()>;

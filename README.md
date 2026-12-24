@@ -101,12 +101,13 @@ Customize your webcam appearance with different camera overlay shapes.
 - Built-in zoom effects make it easier to highlight important areas of your screen.
 - Keep your recording workflow lightweight and simple.
 
-### Smart Zoom (X11)
+### Smart Zoom
 
 - Automatically zooms in on mouse clicks and follows the cursor.
 - Choose between Subtle (1.5×), Medium (2×) or Strong (2.5×) zoom levels.
 - Applied after you stop recording, with an option to keep the original.
 - Skipped when the camera overlay is used.
+- On Wayland, Smart Zoom needs read access to pointer event devices (`/dev/input/event*`) and a desktop portal that supports cursor metadata. While active, the cursor is drawn as a standard arrow.
 
 ### Audio
 
@@ -114,7 +115,7 @@ Customize your webcam appearance with different camera overlay shapes.
 - Optional mouse click sound effect mixed into recordings, with an on/off toggle in Settings.
 - **Click Pop Sound:** Adds a subtle pop sound whenever you click during a recording, making tutorials, walkthroughs and screen demonstrations more interactive.
 - Enable or disable click sounds anytime from Settings, depending on your preference.
-- On Wayland, click sound needs read access to mouse event devices (`/dev/input/event*`); use the **Grant input access…** button in Settings, which installs a udev rule for pointer devices. See Wayland notes below.
+- On Wayland, click sound needs read access to mouse event devices (`/dev/input/event*`); use the **Grant input access…** button in Settings, which installs a udev rule for pointer devices. The same access also enables Smart Zoom on Wayland. Use **Remove input access…** in the same card to uninstall the rule and revoke the access again. See Wayland notes below.
 - Device selection and live mute buttons.
 
 ### Screenshots and more
@@ -203,7 +204,9 @@ wiki-record --quit
 
 ## Wayland notes
 
-Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen" dialog. Screenshots use the Screenshot portal. Smart zoom is unavailable, and camera window positioning may not work. Click sound works on Wayland when Wiki-Record can read mouse button events from `/dev/input/event*`. Use **Settings → Click sound → Grant input access…** to install a udev rule (`/etc/udev/rules.d/70-wiki-record-input.rules`) that grants only the active desktop user read access to mouse/touchpad event devices; it asks for administrator authentication and does not grant keyboard access. Alternatively, add your user to the `input` group (log out and back in) — note that group can also read keyboard devices. Touchpad tap-to-click may not trigger click sound, and sandboxed installs (Flatpak/Snap) cannot read `/dev/input`. Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.md).
+Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen" dialog. Screenshots use the Screenshot portal. Camera window positioning may not work.
+
+Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse button events from `/dev/input/event*` and the portal supports cursor metadata (Smart Zoom is skipped otherwise; recording and click sound still work). Use **Settings → Click sound → Grant input access…** to install a udev rule (`/etc/udev/rules.d/70-wiki-record-input.rules`) that grants only the active desktop user read access to mouse/touchpad event devices; it asks for administrator authentication and does not grant keyboard access. **Remove input access…** in the same card deletes the rule and revokes the access again. Alternatively, add your user to the `input` group (log out and back in) — note that group can also read keyboard devices. Touchpad tap-to-click may not trigger click sound, and sandboxed installs (Flatpak/Snap) cannot read `/dev/input`. While Smart Zoom is active on Wayland, the cursor is drawn as a standard arrow instead of the desktop's cursor shape. Wayland behavior depends on the desktop portal backend and compositor (see BUILD_STATUS.md).
 
 ## Files
 
@@ -218,7 +221,8 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 ## Troubleshooting
 
 - **Audio switches disabled:** you need PulseAudio or PipeWire-Pulse and `pactl` (`sudo apt install pulseaudio-utils`).
-- **Click sound disabled on Wayland:** use **Settings → Click sound → Grant input access…** and approve the administrator prompt. If that is unavailable, grant read access to `/dev/input/event*`, for example `sudo usermod -aG input "$USER"` followed by a log out and back in. Touchpad tap-to-click may not be detected because it is synthesized by the compositor.
+- **Click sound or Smart Zoom disabled on Wayland:** use **Settings → Click sound → Grant input access…** and approve the administrator prompt. To revoke it later, use **Remove input access…** in the same card. If the UI is unavailable, grant read access to `/dev/input/event*`, for example `sudo usermod -aG input "$USER"` followed by a log out and back in. Touchpad tap-to-click may not be detected because it is synthesized by the compositor.
+- **Smart Zoom does nothing on Wayland:** make sure **Zoom on click** is enabled and pointer input access is granted. Smart Zoom also requires the desktop portal to advertise cursor metadata; if it is unsupported, recording still works and Smart Zoom is skipped. It is also skipped when the camera overlay is used.
 - **"Missing GStreamer element":** `sudo apt install gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-pipewire`
 - **Camera does not start:** close other apps using the webcam, then click **Rescan cameras**.
 - **Rough edges around the camera shape:** enable your desktop's compositor.
@@ -238,7 +242,7 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 | Webcam overlay | Yes, 8 shapes | No | Yes | No |
 | Border styles + padding | Yes, built-in | No | Via scene setup | No |
 | Zoom In / Zoom Out Effects | Yes, built-in | No | Via scene/transformation setup | No |
-| Automatic Smart Zoom | Yes (X11) | No | Via plugins/setup | No |
+| Automatic Smart Zoom | Yes (X11; Wayland with pointer access) | No | Via plugins/setup | No |
 | Mouse click sound effects | Yes, toggle in Settings (Wayland needs `/dev/input` access) | No | Via plugins/setup | No |
 | Output formats | MP4, MKV | WebM | Many | Many |
 | Wayland | Untested on real hardware | Yes | Yes | No |

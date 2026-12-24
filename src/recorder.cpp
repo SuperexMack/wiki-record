@@ -1,6 +1,7 @@
 #include "recorder.h"
 #include "border.h"
 #include <gst/app/gstappsrc.h>
+#include <gst/video/video.h>
 #include <glib/gstdio.h>
 #include <cmath>
 #include <unistd.h>
@@ -37,8 +38,11 @@ Recorder::~Recorder() {
   cleanup_click_audio();
   if (pipeline_) {
     gst_element_set_state(pipeline_, GST_STATE_NULL);
+    cleanup_cursor_overlay();
     gst_object_unref(pipeline_);
+    pipeline_ = nullptr;
   }
+  cleanup_cursor_overlay();
   if (bus_watch_) g_source_remove(bus_watch_);
   if (stop_timer_) g_source_remove(stop_timer_);
 }
@@ -59,13 +63,16 @@ void Recorder::set_state(RecState s) {
 std::string Recorder::build_description(const RecordOptions& o, std::string& err) {
   std::string src;
   const int fps = o.fps;
+  crop_left_ = crop_top_ = crop_right_ = crop_bottom_ = 0;
+  cursor_overlay_ = false;
 
   if (wayland_) {
-    if (!screencast_open(cast_, o.show_cursor, err)) return "";
+    if (!screencast_open(cast_, o.show_cursor, o.track_cursor, err)) return "";
     // always-copy=true keeps DMABuf frames from PipeWire out of the pipeline and
     // gives videoconvert plain system memory; without it compositors such as
     // Pop!_OS on Wayland fail caps negotiation with "Internal data stream error".
-    src = "pipewiresrc fd=" + std::to_string(cast_.fd) + " path=" + std::to_string(cast_.node) +
+    src = "pipewiresrc name=pwsrc fd=" + std::to_string(cast_.fd) + " path=" +
+          std::to_string(cast_.node) +
           " always-copy=true do-timestamp=true keepalive-time=1000 ! videoconvert ! videorate ! "
           "video/x-raw,framerate=" + std::to_string(fps) + "/1";
     if (o.area.valid() && o.monitor.valid() && cast_.width > 0) {
@@ -74,8 +81,18 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
       int l = int((o.area.x - o.monitor.x) * sx) & ~1, t = int((o.area.y - o.monitor.y) * sy) & ~1;
       int w = int(o.area.w * sx) & ~1, h = int(o.area.h * sy) & ~1;
       int r = std::max(0, cast_.width - l - w), b = std::max(0, cast_.height - t - h);
+      crop_left_ = l;
+      crop_top_ = t;
+      crop_right_ = r;
+      crop_bottom_ = b;
       src += " ! videocrop left=" + std::to_string(l) + " top=" + std::to_string(t) +
              " right=" + std::to_string(r) + " bottom=" + std::to_string(b);
+    }
+    // Cursor-metadata mode leaves the cursor out of the frames; draw a standard
+    // arrow ourselves so the recording still shows it when requested.
+    if (cast_.cursor_metadata && o.show_cursor) {
+      cursor_overlay_ = true;
+      src += " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=cursor";
     }
   } else {
     Rect r = o.area.valid() ? o.area : o.monitor;
@@ -152,6 +169,14 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   }
   opts_ = opts;
   wayland_ = session_is_wayland();
+  {
+    std::lock_guard<std::mutex> lk(cursor_mu_);
+    have_cursor_ = false;
+    cursor_visible_ = false;
+    cursor_nx_ = cursor_ny_ = 0.5;
+    cursor_px_ = cursor_py_ = 0;
+    cursor_frame_w_ = cursor_frame_h_ = 0;
+  }
 
   gchar* dir = g_path_get_dirname(opts_.path.c_str());
   g_mkdir_with_parents(dir, 0755);
@@ -166,15 +191,20 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
     err = std::string("Pipeline error: ") + (e ? e->message : "unknown");
     g_clear_error(&e);
     if (pipeline_) { gst_object_unref(pipeline_); pipeline_ = nullptr; }
-    if (wayland_) screencast_close(cast_);
+    if (wayland_) {
+      screencast_close(cast_);
+      if (cast_.fd >= 0) { close(cast_.fd); cast_.fd = -1; }
+    }
     return false;
   }
   if (opts_.border_style >= 0) attach_border(pipeline_, opts_.border_style);
+  if (cursor_overlay_) attach_cursor_overlay();
   if (opts_.click_sound) {
     click_src_ = gst_bin_get_by_name(GST_BIN(pipeline_), "clicksrc");
     if (!click_src_) {
       err = "Could not create the click sound audio source";
       gst_element_set_state(pipeline_, GST_STATE_NULL);
+      cleanup_cursor_overlay();
       gst_object_unref(pipeline_); pipeline_ = nullptr;
       if (wayland_) { screencast_close(cast_); if (cast_.fd >= 0) close(cast_.fd); cast_.fd = -1; }
       return false;
@@ -194,6 +224,7 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   if (gst_element_set_state(pipeline_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
     err = "Could not start the capture pipeline";
     gst_element_set_state(pipeline_, GST_STATE_NULL);
+    cleanup_cursor_overlay();
     g_source_remove(bus_watch_); bus_watch_ = 0;
     if (click_src_) { gst_object_unref(click_src_); click_src_ = nullptr; }
     gst_object_unref(pipeline_); pipeline_ = nullptr;
@@ -314,6 +345,123 @@ void Recorder::cleanup_click_audio() {
   click_samples_ = 0;
 }
 
+void Recorder::attach_cursor_overlay() {
+  GstElement* pwsrc = gst_bin_get_by_name(GST_BIN(pipeline_), "pwsrc");
+  if (pwsrc) {
+    GstPad* pad = gst_element_get_static_pad(pwsrc, "src");
+    if (pad) {
+      cursor_probe_pad_ = pad;  // keep the ref until cleanup
+      cursor_probe_id_ = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, cursor_probe_cb,
+                                           this, nullptr);
+    }
+    gst_object_unref(pwsrc);
+  }
+  GstElement* el = gst_bin_get_by_name(GST_BIN(pipeline_), "cursor");
+  if (el) {
+    g_signal_connect(el, "draw", G_CALLBACK(cursor_draw_cb), this);
+    gst_object_unref(el);
+  }
+}
+
+void Recorder::cleanup_cursor_overlay() {
+  if (cursor_probe_pad_) {
+    if (cursor_probe_id_) gst_pad_remove_probe(cursor_probe_pad_, cursor_probe_id_);
+    cursor_probe_id_ = 0;
+    gst_object_unref(cursor_probe_pad_);
+    cursor_probe_pad_ = nullptr;
+  }
+}
+
+GstPadProbeReturn Recorder::cursor_probe_cb(GstPad*, GstPadProbeInfo* info, gpointer self) {
+  auto* r = static_cast<Recorder*>(self);
+  GstBuffer* buf = GST_PAD_PROBE_INFO_BUFFER(info);
+  if (buf) r->update_cursor_from_buffer(buf);
+  return GST_PAD_PROBE_OK;
+}
+
+void Recorder::update_cursor_from_buffer(GstBuffer* buf) {
+  if (!buf || !cast_.cursor_metadata) return;
+  GstVideoMeta* vm = gst_buffer_get_video_meta(buf);
+  const int sw = vm ? int(vm->width) : cast_.width;
+  const int sh = vm ? int(vm->height) : cast_.height;
+  if (sw <= 0 || sh <= 0) return;
+  const int fw = std::max(1, sw - crop_left_ - crop_right_);
+  const int fh = std::max(1, sh - crop_top_ - crop_bottom_);
+  const GQuark cursor_q = g_quark_from_static_string("cursor");
+  GstVideoRegionOfInterestMeta* found = nullptr;
+  gpointer state = nullptr;
+  while (GstMeta* meta = gst_buffer_iterate_meta_filtered(
+             buf, &state, GST_VIDEO_REGION_OF_INTEREST_META_API_TYPE)) {
+    auto* roi = reinterpret_cast<GstVideoRegionOfInterestMeta*>(meta);
+    if (roi->roi_type == cursor_q) {
+      found = roi;
+      break;
+    }
+  }
+  std::lock_guard<std::mutex> lk(cursor_mu_);
+  cursor_frame_w_ = fw;
+  cursor_frame_h_ = fh;
+  if (!found) {
+    cursor_visible_ = false;
+    return;
+  }
+  const int rx = int(found->x) - crop_left_;
+  const int ry = int(found->y) - crop_top_;
+  cursor_visible_ = true;
+  cursor_px_ = rx;
+  cursor_py_ = ry;
+  cursor_nx_ = double(rx) / double(fw);
+  cursor_ny_ = double(ry) / double(fh);
+  have_cursor_ = true;
+}
+
+bool Recorder::cursor_normalized(double& x, double& y) const {
+  std::lock_guard<std::mutex> lk(cursor_mu_);
+  if (!have_cursor_) return false;
+  x = cursor_nx_;
+  y = cursor_ny_;
+  return true;
+}
+
+void Recorder::cursor_draw_cb(GstElement*, cairo_t* cr, guint64, guint64, gpointer self) {
+  auto* r = static_cast<Recorder*>(self);
+  bool visible = false;
+  int px = 0, py = 0, fh = 0;
+  {
+    std::lock_guard<std::mutex> lk(r->cursor_mu_);
+    visible = r->cursor_visible_;
+    px = r->cursor_px_;
+    py = r->cursor_py_;
+    fh = r->cursor_frame_h_;
+  }
+  if (!visible) return;
+  cairo_surface_t* surf = cairo_get_target(cr);
+  if (cairo_surface_get_type(surf) == CAIRO_SURFACE_TYPE_IMAGE) {
+    fh = cairo_image_surface_get_height(surf);
+  }
+  const double size = std::clamp((fh > 0 ? fh / 45.0 : 24.0), 18.0, 48.0);
+  cairo_save(cr);
+  cairo_translate(cr, px, py);
+  cairo_scale(cr, size / 24.0, size / 24.0);
+  cairo_move_to(cr, 0, 0);
+  cairo_line_to(cr, 0, 20);
+  cairo_line_to(cr, 4.5, 15.5);
+  cairo_line_to(cr, 8.0, 23.5);
+  cairo_line_to(cr, 11.5, 22.0);
+  cairo_line_to(cr, 8.0, 14.3);
+  cairo_line_to(cr, 14.2, 14.3);
+  cairo_close_path(cr);
+  cairo_set_source_rgba(cr, 0, 0, 0, 0.35);
+  cairo_set_line_width(cr, 2.8);
+  cairo_stroke_preserve(cr);
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  cairo_fill_preserve(cr);
+  cairo_set_source_rgb(cr, 0.1, 0.1, 0.1);
+  cairo_set_line_width(cr, 1.4);
+  cairo_stroke(cr);
+  cairo_restore(cr);
+}
+
 gboolean Recorder::bus_cb(GstBus*, GstMessage* msg, gpointer self) {
   static_cast<Recorder*>(self)->handle_message(msg);
   return G_SOURCE_CONTINUE;
@@ -351,6 +499,7 @@ void Recorder::finish(bool ok, const std::string& err) {
   if (stop_timer_) { g_source_remove(stop_timer_); stop_timer_ = 0; }
   cleanup_click_audio();
   gst_element_set_state(pipeline_, GST_STATE_NULL);
+  cleanup_cursor_overlay();
   gst_object_unref(pipeline_);
   pipeline_ = nullptr;
   if (bus_watch_) { g_source_remove(bus_watch_); bus_watch_ = 0; }
