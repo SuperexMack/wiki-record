@@ -78,6 +78,7 @@ class Recorder {
   void cleanup_cursor_overlay();
 
   GstElement* pipeline_ = nullptr;
+  std::string pipeline_desc_;
   GstElement* click_src_ = nullptr;
   GstPad* cursor_probe_pad_ = nullptr;
   gulong cursor_probe_id_ = 0;

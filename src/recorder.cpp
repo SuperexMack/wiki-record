@@ -72,12 +72,17 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
 
   if (wayland_) {
     if (!screencast_open(cast_, o.show_cursor, o.track_cursor, err)) return "";
-    // always-copy=true keeps DMABuf frames from PipeWire out of the pipeline and
-    // gives videoconvert plain system memory; without it compositors such as
-    // Pop!_OS on Wayland fail caps negotiation with "Internal data stream error".
+    // Ask PipeWire for plain system-memory frames instead of DMABuf/DRM
+    // modifiers. pipewiresrc prefers DMABuf caps whenever the downstream
+    // converter accepts them; on Pop!_OS/COSMIC some DMABuf modifiers cannot
+    // be imported and fail negotiation with "Internal data stream error".
+    // We already copy frames for videoconvert, so system memory avoids that
+    // path. always-copy=true also keeps frames out of the PipeWire buffer pool.
     src = "pipewiresrc name=pwsrc fd=" + std::to_string(cast_.fd) + " path=" +
           std::to_string(cast_.node) +
-          " always-copy=true do-timestamp=true keepalive-time=1000 ! videoconvert ! videorate ! "
+          " always-copy=true do-timestamp=true keepalive-time=1000"
+          " ! video/x-raw(memory:SystemMemory)"
+          " ! videoconvert ! videorate ! "
           "video/x-raw,framerate=" + std::to_string(fps) + "/1";
     if (o.area.valid() && o.monitor.valid() && cast_.width > 0) {
       // Region given in logical screen coordinates -> scale to the stream's pixel size.
@@ -162,6 +167,7 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
 }
 
 bool Recorder::start(const RecordOptions& opts, std::string& err) {
+  pipeline_desc_.clear();
   if (state_ != RecState::Idle) { err = "A recording is already in progress"; return false; }
   if (!gst_is_initialized()) gst_init(nullptr, nullptr);
   for (const char* el : {"x264enc", "videoconvert", "h264parse"}) {
@@ -188,6 +194,7 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
 
   std::string desc = build_description(opts_, err);
   if (desc.empty()) return false;
+  pipeline_desc_ = desc;
 
   GError* e = nullptr;
   pipeline_ = gst_parse_launch(desc.c_str(), &e);
@@ -487,7 +494,18 @@ void Recorder::handle_message(GstMessage* msg) {
       GError* e = nullptr;
       gchar* dbg = nullptr;
       gst_message_parse_error(msg, &e, &dbg);
+      const gchar* src = GST_MESSAGE_SRC_NAME(msg);
       std::string text = e ? e->message : "Unknown pipeline error";
+      if (dbg && *dbg) {
+        text += " (";
+        if (src && *src) { text += src; text += ": "; }
+        text += dbg;
+        text += ")";
+      }
+      g_printerr("wiki-record: GStreamer error from %s: %s\n", src ? src : "pipeline",
+                 text.c_str());
+      if (!pipeline_desc_.empty())
+        g_printerr("wiki-record: pipeline: %s\n", pipeline_desc_.c_str());
       g_clear_error(&e);
       g_free(dbg);
       finish(false, text);
