@@ -210,6 +210,7 @@ void MainWindow::build_ui() {
     return TRUE;
   }), this);
   gtk_widget_show_all(win_);
+  update_click_card_ui();
 }
 
 GtkWidget* MainWindow::build_record_page() {
@@ -480,6 +481,8 @@ GtkWidget* MainWindow::build_settings_page() {
   gtk_box_pack_start(GTK_BOX(cs_card), click_note_, FALSE, FALSE, 0);
 
   click_grant_ = gtk_button_new_with_label("Grant input access…");
+  // Visibility is managed explicitly: never let show_all() reveal it on X11.
+  gtk_widget_set_no_show_all(click_grant_, TRUE);
   gtk_widget_set_tooltip_text(click_grant_,
       "Install a udev rule giving your user read access to mouse and touchpad devices");
   ON_CLICK(click_grant_, self->request_click_permission());
