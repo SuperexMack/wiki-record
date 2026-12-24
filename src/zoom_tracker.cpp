@@ -1,6 +1,7 @@
 #include "zoom_tracker.h"
 #include <gdk/gdk.h>
 #include <algorithm>
+#include <utility>
 
 namespace wr {
 

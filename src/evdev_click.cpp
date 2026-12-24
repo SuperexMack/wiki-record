@@ -1,6 +1,8 @@
 #include "evdev_click.h"
 #include <cerrno>
+#include <cstddef>
 #include <cstring>
+#include <string>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <sys/ioctl.h>

@@ -2,6 +2,7 @@
 #include <gdk/gdkkeysyms.h>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace wr {
 namespace {

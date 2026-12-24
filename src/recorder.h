@@ -1,6 +1,7 @@
 #pragma once
 #include <gst/gst.h>
 #include <cairo.h>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>

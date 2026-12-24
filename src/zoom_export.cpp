@@ -3,6 +3,10 @@
 #include <glib/gstdio.h>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace wr {

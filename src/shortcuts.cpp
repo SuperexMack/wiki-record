@@ -1,5 +1,6 @@
 #include "shortcuts.h"
 #include <gtk/gtk.h>
+#include <utility>
 #ifdef WR_HAVE_X11
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>

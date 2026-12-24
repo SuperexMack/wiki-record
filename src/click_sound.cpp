@@ -2,7 +2,11 @@
 #include "click_sound_data.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace wr {
 

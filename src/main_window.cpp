@@ -3,7 +3,11 @@
 #include "screenshot.h"
 #include <glib/gstdio.h>
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace wr {
 

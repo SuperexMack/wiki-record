@@ -3,6 +3,7 @@
 #include <gst/gst.h>
 #include <glib/gstdio.h>
 #include <algorithm>
+#include <string>
 #include "portal.h"
 
 namespace wr {

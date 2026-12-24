@@ -1,8 +1,10 @@
 #include "portal.h"
 #include <gio/gunixfdlist.h>
 #include <unistd.h>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace wr {
 

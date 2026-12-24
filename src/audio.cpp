@@ -1,6 +1,9 @@
 #include "audio.h"
 #include <glib.h>
+#include <cstddef>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace wr {
 
