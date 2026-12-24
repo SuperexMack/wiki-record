@@ -40,6 +40,12 @@ class MainWindow {
   void set_status(const std::string& text, bool error = false);
   void apply_css();
   void refresh_audio_devices();
+  void update_click_card_ui();
+  void refresh_click_backend();
+  void request_click_permission();
+  void run_click_permission_helper();
+  void poll_click_backend();
+  void show_click_permission_error(const std::string& detail);
   void choose_region(bool for_screenshot);
   void screenshot(const Rect& logical_area);
   bool begin_zoom(const std::string& path, const ZoomLog& log);
@@ -73,6 +79,9 @@ class MainWindow {
   GtkWidget* shot_region_ = nullptr;
   GtkWidget* mic_combo_ = nullptr;
   GtkWidget* sys_combo_ = nullptr;
+  GtkWidget* click_switch_ = nullptr;
+  GtkWidget* click_note_ = nullptr;
+  GtkWidget* click_grant_ = nullptr;
   std::vector<AudioDevice> mic_devs_, sys_devs_;
   bool audio_ok_ = false;
   Rect region_;
@@ -93,6 +102,7 @@ class MainWindow {
   double content_scale_ = 1.0; 
   bool quit_after_ = false;
   bool click_backend_ok_ = true;
+  int click_check_tries_ = 0;
 };
 
 }  // namespace wr

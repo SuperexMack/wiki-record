@@ -64,6 +64,19 @@ headerbar.wr .title { color: #e6e6e8; font-weight: 600; }
 .wr togglebutton:checked { background: #3a2a2b; border-color: #e5484d; color: #ff8a8e; }
 )CSS";
 
+const char* kGrantInputScript = R"SH(
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cat > /etc/udev/rules.d/70-wiki-record-input.rules <<'EOF'
+# Added by Wiki-Record: read access to pointer event devices (Wayland click sound)
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_POINTINGSTICK}=="1", TAG+="uaccess"
+EOF
+udevadm control --reload-rules
+udevadm trigger --action=change --subsystem-match=input
+)SH";
+
 std::string human_size(goffset n) {
   char buf[32];
   if (n >= (1 << 30)) std::snprintf(buf, sizeof buf, "%.1f GB", n / double(1 << 30));
@@ -451,32 +464,28 @@ GtkWidget* MainWindow::build_settings_page() {
   add_class(cs_card, "card");
   gtk_box_pack_start(GTK_BOX(cs_card), css_label("CLICK SOUND", "section"), FALSE, FALSE, 0);
 
-  GtkWidget* cs_sw = gtk_switch_new();
-  gtk_switch_set_active(GTK_SWITCH(cs_sw), cfg_.click_sound);
-  g_signal_connect(cs_sw, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+  click_switch_ = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(click_switch_), cfg_.click_sound);
+  g_signal_connect(click_switch_, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
     auto* self = static_cast<MainWindow*>(d);
     self->cfg_.click_sound = gtk_switch_get_active(GTK_SWITCH(o));
     self->cfg_.save();
     self->refresh_ui();
   }), this);
-  gtk_box_pack_start(GTK_BOX(cs_card), labeled_row("Click sound in recording", cs_sw), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(cs_card), labeled_row("Click sound in recording", click_switch_), FALSE, FALSE, 0);
 
-  GtkWidget* cs_note = css_label(
-      !click_backend_ok_
-          ? "Click sound on Wayland needs read access to mouse devices (/dev/input). "
-            "Add your user to the input group or install a udev rule, then restart."
-          : session_is_wayland()
-              ? "Plays a soft mouse-click effect in the recording using mouse button events (Wayland)."
-              : "Plays a soft mouse-click effect in the recording whenever you click.",
-      "muted");
-  gtk_label_set_line_wrap(GTK_LABEL(cs_note), TRUE);
-  gtk_label_set_max_width_chars(GTK_LABEL(cs_note), 42);
-  gtk_box_pack_start(GTK_BOX(cs_card), cs_note, FALSE, FALSE, 0);
-  if (!click_backend_ok_) {
-    gtk_widget_set_sensitive(cs_card, FALSE);
-    gtk_widget_set_tooltip_text(cs_card, "Click sound needs read access to /dev/input mouse devices");
-  }
+  click_note_ = css_label("", "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(click_note_), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(click_note_), 42);
+  gtk_box_pack_start(GTK_BOX(cs_card), click_note_, FALSE, FALSE, 0);
+
+  click_grant_ = gtk_button_new_with_label("Grant input access…");
+  gtk_widget_set_tooltip_text(click_grant_,
+      "Install a udev rule giving your user read access to mouse and touchpad devices");
+  ON_CLICK(click_grant_, self->request_click_permission());
+  gtk_box_pack_start(GTK_BOX(cs_card), click_grant_, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), cs_card, FALSE, FALSE, 0);
+  update_click_card_ui();
 
   GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   add_class(acard, "card");
@@ -520,6 +529,132 @@ void MainWindow::refresh_audio_devices() {
   };
   fill(mic_combo_, mic_devs_, "System default", cfg_.mic_device);
   fill(sys_combo_, sys_devs_, "Default output (monitor)", cfg_.system_device);
+}
+
+void MainWindow::update_click_card_ui() {
+  if (!click_switch_ || !click_note_ || !click_grant_) return;
+  const bool wayland = session_is_wayland();
+  gtk_widget_set_sensitive(click_switch_, click_backend_ok_);
+  gtk_widget_set_visible(click_grant_, wayland && !click_backend_ok_);
+  gtk_widget_set_sensitive(click_grant_, TRUE);
+  gtk_widget_set_tooltip_text(click_switch_, click_backend_ok_
+      ? nullptr : "Click sound needs read access to /dev/input mouse devices");
+  const char* text =
+      !click_backend_ok_
+          ? "Click sound on Wayland needs read access to mouse and touchpad devices (/dev/input). "
+            "Click below to grant it (asks for administrator authentication)."
+          : wayland
+              ? "Plays a soft mouse-click effect in the recording using mouse button events (Wayland)."
+              : "Plays a soft mouse-click effect in the recording whenever you click.";
+  gtk_label_set_text(GTK_LABEL(click_note_), text);
+}
+
+void MainWindow::refresh_click_backend() {
+  click_backend_ok_ = !session_is_wayland() || EvdevClickWatcher::available();
+  update_click_card_ui();
+  refresh_ui();
+}
+
+void MainWindow::request_click_permission() {
+  if (!session_is_wayland() || EvdevClickWatcher::available()) {
+    refresh_click_backend();
+    return;
+  }
+  GtkWidget* dlg = gtk_message_dialog_new(
+      GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Allow click sound access on Wayland?");
+  gtk_message_dialog_format_secondary_text(
+      GTK_MESSAGE_DIALOG(dlg),
+      "Wiki-Record needs read access to mouse and touchpad event devices (/dev/input/event*) "
+      "to detect clicks on Wayland.\n\n"
+      "This installs a udev rule that grants your logged-in desktop user read access to pointer "
+      "devices only (not keyboards). Administrator authentication is required.");
+  gtk_dialog_add_button(GTK_DIALOG(dlg), "Cancel", GTK_RESPONSE_CANCEL);
+  gtk_dialog_add_button(GTK_DIALOG(dlg), "Continue", GTK_RESPONSE_ACCEPT);
+  gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+  g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint response, gpointer data) {
+    auto* self = static_cast<MainWindow*>(data);
+    gtk_widget_destroy(GTK_WIDGET(d));
+    if (response == GTK_RESPONSE_ACCEPT) self->run_click_permission_helper();
+  }), this);
+  gtk_widget_show_all(dlg);
+}
+
+void MainWindow::run_click_permission_helper() {
+  gchar* pkexec = g_find_program_in_path("pkexec");
+  if (!pkexec) {
+    show_click_permission_error(
+        "PolicyKit's pkexec was not found. Install policykit-1 or use the manual command below.");
+    return;
+  }
+  const gchar* argv[] = {pkexec, "/bin/sh", "-c", kGrantInputScript, nullptr};
+  GError* e = nullptr;
+  GPid pid = 0;
+  gboolean ok = g_spawn_async(
+      nullptr, const_cast<gchar**>(argv), nullptr,
+      GSpawnFlags(G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL |
+                  G_SPAWN_STDERR_TO_DEV_NULL),
+      nullptr, nullptr, &pid, &e);
+  g_free(pkexec);
+  if (!ok) {
+    std::string msg = e ? e->message : "Failed to launch pkexec";
+    g_clear_error(&e);
+    show_click_permission_error(msg);
+    return;
+  }
+  if (click_grant_) gtk_widget_set_sensitive(click_grant_, FALSE);
+  set_status("Waiting for administrator permission…");
+  g_child_watch_add(pid, +[](GPid p, gint status, gpointer data) {
+    auto* self = static_cast<MainWindow*>(data);
+    g_spawn_close_pid(p);
+    GError* err = nullptr;
+    if (!g_spawn_check_wait_status(status, &err)) {
+      std::string msg = err ? err->message : "Permission request was cancelled or failed";
+      g_clear_error(&err);
+      self->show_click_permission_error(msg);
+      return;
+    }
+    self->set_status("Permission granted, checking input devices…");
+    self->click_check_tries_ = 0;
+    self->poll_click_backend();
+  }, this);
+}
+
+void MainWindow::poll_click_backend() {
+  if (!session_is_wayland() || EvdevClickWatcher::available()) {
+    refresh_click_backend();
+    if (click_backend_ok_) {
+      set_status("Click sound input access enabled");
+      return;
+    }
+  }
+  if (++click_check_tries_ <= 15) {
+    g_timeout_add(300, +[](gpointer data) -> gboolean {
+      static_cast<MainWindow*>(data)->poll_click_backend();
+      return G_SOURCE_REMOVE;
+    }, this);
+    return;
+  }
+  refresh_click_backend();
+  show_click_permission_error(
+      "The udev rule was installed, but no readable mouse device appeared yet. "
+      "Try replugging the mouse or log out and back in.");
+}
+
+void MainWindow::show_click_permission_error(const std::string& detail) {
+  if (click_grant_) gtk_widget_set_sensitive(click_grant_, TRUE);
+  GtkWidget* dlg = gtk_message_dialog_new(
+      GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+      GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Could not enable click sound input access");
+  gtk_message_dialog_format_secondary_text(
+      GTK_MESSAGE_DIALOG(dlg),
+      "%s\n\nYou can also grant access manually:\n"
+      "  sudo usermod -aG input \"$USER\"\n"
+      "then log out and back in.", detail.c_str());
+  g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) {
+    gtk_widget_destroy(GTK_WIDGET(d));
+  }), nullptr);
+  gtk_widget_show_all(dlg);
 }
 
 int MainWindow::selected_monitor() const {

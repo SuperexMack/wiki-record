@@ -114,7 +114,7 @@ Customize your webcam appearance with different camera overlay shapes.
 - Optional mouse click sound effect mixed into recordings, with an on/off toggle in Settings.
 - **Click Pop Sound:** Adds a subtle pop sound whenever you click during a recording, making tutorials, walkthroughs and screen demonstrations more interactive.
 - Enable or disable click sounds anytime from Settings, depending on your preference.
-- On Wayland, click sound requires read access to mouse event devices (`/dev/input/event*`); see Wayland notes below.
+- On Wayland, click sound needs read access to mouse event devices (`/dev/input/event*`); use the **Grant input access…** button in Settings, which installs a udev rule for pointer devices. See Wayland notes below.
 - Device selection and live mute buttons.
 
 ### Screenshots and more
@@ -203,7 +203,7 @@ wiki-record --quit
 
 ## Wayland notes
 
-Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen" dialog. Screenshots use the Screenshot portal. Smart zoom is unavailable, and camera window positioning may not work. Click sound works on Wayland when Wiki-Record can read mouse button events from `/dev/input/event*` — add your user to the `input` group (log out and back in) or install a udev rule granting read access. Touchpad tap-to-click may not trigger it, and the `input` group can also read keyboard devices. Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.md).
+Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen" dialog. Screenshots use the Screenshot portal. Smart zoom is unavailable, and camera window positioning may not work. Click sound works on Wayland when Wiki-Record can read mouse button events from `/dev/input/event*`. Use **Settings → Click sound → Grant input access…** to install a udev rule (`/etc/udev/rules.d/70-wiki-record-input.rules`) that grants only the active desktop user read access to mouse/touchpad event devices; it asks for administrator authentication and does not grant keyboard access. Alternatively, add your user to the `input` group (log out and back in) — note that group can also read keyboard devices. Touchpad tap-to-click may not trigger click sound, and sandboxed installs (Flatpak/Snap) cannot read `/dev/input`. Wayland support has not been tested on a real Wayland desktop (see BUILD_STATUS.md).
 
 ## Files
 
@@ -218,7 +218,7 @@ Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display
 ## Troubleshooting
 
 - **Audio switches disabled:** you need PulseAudio or PipeWire-Pulse and `pactl` (`sudo apt install pulseaudio-utils`).
-- **Click sound disabled on Wayland:** grant read access to `/dev/input/event*`, for example `sudo usermod -aG input "$USER"` followed by a log out and back in. Touchpad tap-to-click may not be detected because it is synthesized by the compositor.
+- **Click sound disabled on Wayland:** use **Settings → Click sound → Grant input access…** and approve the administrator prompt. If that is unavailable, grant read access to `/dev/input/event*`, for example `sudo usermod -aG input "$USER"` followed by a log out and back in. Touchpad tap-to-click may not be detected because it is synthesized by the compositor.
 - **"Missing GStreamer element":** `sudo apt install gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-pipewire`
 - **Camera does not start:** close other apps using the webcam, then click **Rescan cameras**.
 - **Rough edges around the camera shape:** enable your desktop's compositor.
