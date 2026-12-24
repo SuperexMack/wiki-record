@@ -62,8 +62,11 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
 
   if (wayland_) {
     if (!screencast_open(cast_, o.show_cursor, err)) return "";
+    // always-copy=true keeps DMABuf frames from PipeWire out of the pipeline and
+    // gives videoconvert plain system memory; without it compositors such as
+    // Pop!_OS on Wayland fail caps negotiation with "Internal data stream error".
     src = "pipewiresrc fd=" + std::to_string(cast_.fd) + " path=" + std::to_string(cast_.node) +
-          " do-timestamp=true keepalive-time=1000 ! videoconvert ! videorate ! "
+          " always-copy=true do-timestamp=true keepalive-time=1000 ! videoconvert ! videorate ! "
           "video/x-raw,framerate=" + std::to_string(fps) + "/1";
     if (o.area.valid() && o.monitor.valid() && cast_.width > 0) {
       // Region given in logical screen coordinates -> scale to the stream's pixel size.
