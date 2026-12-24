@@ -128,7 +128,10 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
     if (quit_after_) g_application_quit(G_APPLICATION(app_));
   };
   zoom_tracker_.on_click = [this](const ClickEvent&) { recorder_.trigger_click_sound(); };
-  evdev_clicks_.on_click = [this]() { recorder_.trigger_click_sound(); };
+  evdev_clicks_.on_click = [this]() {
+    recorder_.trigger_click_sound();
+    zoom_tracker_.note_click();
+  };
   recorder_.on_finished = [this](const std::string& p) {
     ZoomLog log = zoom_tracker_.stop();
     gchar* b = g_path_get_basename(p.c_str());
@@ -419,6 +422,7 @@ GtkWidget* MainWindow::build_settings_page() {
   gtk_box_pack_start(GTK_BOX(zcard), css_label("SMART ZOOM", "section"), FALSE, FALSE, 0);
 
   GtkWidget* zsw = gtk_switch_new();
+  zoom_switch_ = zsw;
   gtk_switch_set_active(GTK_SWITCH(zsw), cfg_.auto_zoom);
   g_signal_connect(zsw, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
     auto* self = static_cast<MainWindow*>(d);
@@ -448,18 +452,12 @@ GtkWidget* MainWindow::build_settings_page() {
   }), this);
   gtk_box_pack_start(GTK_BOX(zcard), labeled_row("Keep original recording", keep), FALSE, FALSE, 0);
 
-  GtkWidget* znote = css_label(session_is_wayland()
-                                   ? "Smart zoom is unavailable on Wayland because global mouse clicks cannot be read."
-                                   : "Zoom is applied after you stop recording. It follows your clicks and cursor.",
-                               "muted");
-  gtk_label_set_line_wrap(GTK_LABEL(znote), TRUE);
-  gtk_label_set_max_width_chars(GTK_LABEL(znote), 42);
-  gtk_box_pack_start(GTK_BOX(zcard), znote, FALSE, FALSE, 0);
-  if (session_is_wayland()) {
-    gtk_widget_set_sensitive(zcard, FALSE);
-    gtk_widget_set_tooltip_text(zcard, "Smart zoom needs an X11 session");
-  }
+  zoom_note_ = css_label("", "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(zoom_note_), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(zoom_note_), 42);
+  gtk_box_pack_start(GTK_BOX(zcard), zoom_note_, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), zcard, FALSE, FALSE, 0);
+  update_zoom_card_ui();
 
   GtkWidget* cs_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   add_class(cs_card, "card");
@@ -484,7 +482,8 @@ GtkWidget* MainWindow::build_settings_page() {
   // Visibility is managed explicitly: never let show_all() reveal it on X11.
   gtk_widget_set_no_show_all(click_grant_, TRUE);
   gtk_widget_set_tooltip_text(click_grant_,
-      "Install a udev rule giving your user read access to mouse and touchpad devices");
+      "Install a udev rule giving your user read access to mouse and touchpad devices "
+      "for click sound and Smart Zoom");
   ON_CLICK(click_grant_, self->request_click_permission());
   gtk_box_pack_start(GTK_BOX(cs_card), click_grant_, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), cs_card, FALSE, FALSE, 0);
@@ -541,20 +540,41 @@ void MainWindow::update_click_card_ui() {
   gtk_widget_set_visible(click_grant_, wayland && !click_backend_ok_);
   gtk_widget_set_sensitive(click_grant_, TRUE);
   gtk_widget_set_tooltip_text(click_switch_, click_backend_ok_
-      ? nullptr : "Click sound needs read access to /dev/input mouse devices");
+      ? nullptr
+      : "Click sound and Smart Zoom need read access to /dev/input mouse and touchpad devices");
   const char* text =
       !click_backend_ok_
-          ? "Click sound on Wayland needs read access to mouse and touchpad devices (/dev/input). "
-            "Click below to grant it (asks for administrator authentication)."
+          ? "Click sound and Smart Zoom on Wayland need read access to mouse and touchpad devices "
+            "(/dev/input). Click below to grant it (asks for administrator authentication)."
           : wayland
               ? "Plays a soft mouse-click effect in the recording using mouse button events (Wayland)."
               : "Plays a soft mouse-click effect in the recording whenever you click.";
   gtk_label_set_text(GTK_LABEL(click_note_), text);
 }
 
+void MainWindow::update_zoom_card_ui() {
+  if (!zoom_switch_ || !zoom_note_) return;
+  const bool wayland = session_is_wayland();
+  const bool usable = !wayland || click_backend_ok_;
+  gtk_widget_set_sensitive(zoom_switch_, usable);
+  gtk_widget_set_tooltip_text(zoom_switch_, usable
+      ? nullptr
+      : "Smart Zoom on Wayland needs read access to mouse and touchpad devices (/dev/input)");
+  const char* text =
+      !usable
+          ? "Zoom after recording follows mouse clicks and the cursor. On Wayland it needs read "
+            "access to mouse and touchpad devices; grant it under Click sound below."
+          : wayland
+              ? "Zoom is applied after you stop recording. It follows your clicks and cursor "
+                "(drawn as a standard arrow on Wayland)."
+              : "Zoom is applied after you stop recording. It follows your clicks and cursor.";
+  gtk_label_set_text(GTK_LABEL(zoom_note_), text);
+}
+
 void MainWindow::refresh_click_backend() {
   click_backend_ok_ = !session_is_wayland() || EvdevClickWatcher::available();
   update_click_card_ui();
+  update_zoom_card_ui();
   refresh_ui();
 }
 
@@ -565,11 +585,11 @@ void MainWindow::request_click_permission() {
   }
   GtkWidget* dlg = gtk_message_dialog_new(
       GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
-      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Allow click sound access on Wayland?");
+      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Allow pointer input access on Wayland?");
   gtk_message_dialog_format_secondary_text(
       GTK_MESSAGE_DIALOG(dlg),
       "Wiki-Record needs read access to mouse and touchpad event devices (/dev/input/event*) "
-      "to detect clicks on Wayland.\n\n"
+      "to detect clicks on Wayland for click sound and Smart Zoom.\n\n"
       "This installs a udev rule that grants your logged-in desktop user read access to pointer "
       "devices only (not keyboards). Administrator authentication is required.");
   gtk_dialog_add_button(GTK_DIALOG(dlg), "Cancel", GTK_RESPONSE_CANCEL);
@@ -617,7 +637,7 @@ void MainWindow::run_click_permission_helper() {
       self->show_click_permission_error(msg);
       return;
     }
-    self->set_status("Permission granted, checking input devices…");
+    self->set_status("Permission granted, checking pointer devices…");
     self->click_check_tries_ = 0;
     self->poll_click_backend();
   }, this);
@@ -627,7 +647,7 @@ void MainWindow::poll_click_backend() {
   if (!session_is_wayland() || EvdevClickWatcher::available()) {
     refresh_click_backend();
     if (click_backend_ok_) {
-      set_status("Click sound input access enabled");
+      set_status("Pointer input access enabled (click sound and Smart Zoom)");
       return;
     }
   }
@@ -648,7 +668,7 @@ void MainWindow::show_click_permission_error(const std::string& detail) {
   if (click_grant_) gtk_widget_set_sensitive(click_grant_, TRUE);
   GtkWidget* dlg = gtk_message_dialog_new(
       GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
-      GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Could not enable click sound input access");
+      GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Could not enable click sound / Smart Zoom input access");
   gtk_message_dialog_format_secondary_text(
       GTK_MESSAGE_DIALOG(dlg),
       "%s\n\nYou can also grant access manually:\n"
@@ -796,7 +816,7 @@ void MainWindow::refresh_ui() {
   else if (s == RecState::Paused) { gtk_style_context_add_class(dc, "paused"); set_status("Paused"); }
   else if (s == RecState::Stopping) set_status("Saving…");
   bool x11 = !session_is_wayland();
-  bool zoom_on = cfg_.auto_zoom && x11;
+  bool zoom_on = cfg_.auto_zoom && (x11 || click_backend_ok_);
   bool click_on = cfg_.click_sound && click_backend_ok_;
   std::string extras;
   if (zoom_on) extras += " · Smart zoom";
@@ -827,7 +847,7 @@ bool MainWindow::tick() {
 
 bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
   if (camera_.used_in_recording()) return false;
-  if (!cfg_.auto_zoom || session_is_wayland() || log.clicks.empty()) return false;
+  if (!cfg_.auto_zoom || log.clicks.empty()) return false;
 
   // With a border, the screen is scaled down and centred in the frame,
   // so move the click and cursor positions to match.
@@ -896,6 +916,8 @@ void MainWindow::start_recording() {
   o.system_audio = cfg_.system_audio && audio_ok_;
   o.system_device = cfg_.system_device.empty() ? default_system_name() : cfg_.system_device;
   o.click_sound = cfg_.click_sound && click_backend_ok_;
+  o.track_cursor = session_is_wayland() && cfg_.auto_zoom && click_backend_ok_ &&
+                   !camera_.active();
   o.border_style = border_.active_style();
   g_content_scale = o.border_style >= 0 ? border_content_scale() : 1.0;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mic_mute_), FALSE);
@@ -912,9 +934,21 @@ void MainWindow::start_recording() {
       zoom_tracker_.start(logical_area, [this]() { return recorder_.elapsed(); },
                           [this]() { return recorder_.state() == RecState::Recording; });
     }
-  } else if (o.click_sound) {
-    if (!evdev_clicks_.start())
-      g_message("Wayland click sound unavailable: no readable mouse devices");
+  } else {
+    bool zoom_track = o.track_cursor && recorder_.cursor_metadata_active();
+    if (o.track_cursor && !recorder_.cursor_metadata_active())
+      g_message("Wayland Smart Zoom unavailable: portal does not support cursor metadata");
+    if (zoom_track) {
+      zoom_tracker_.start_wayland([this]() { return recorder_.elapsed(); },
+                                  [this]() { return recorder_.state() == RecState::Recording; },
+                                  [this](double& x, double& y) {
+                                    return recorder_.cursor_normalized(x, y);
+                                  });
+    }
+    if (o.click_sound || zoom_track) {
+      if (!evdev_clicks_.start())
+        g_message("Wayland pointer tracking unavailable: no readable mouse devices");
+    }
   }
   camera_.begin_recording();
   gtk_window_iconify(GTK_WINDOW(win_));

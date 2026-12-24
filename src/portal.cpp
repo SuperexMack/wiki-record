@@ -85,7 +85,12 @@ bool portal_request(GDBusConnection* conn, const char* iface, const char* method
 
 }  // namespace
 
-bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err) {
+bool screencast_open(ScreenCastSession& s, bool show_cursor, bool cursor_metadata,
+                     std::string& err) {
+  s.cursor_metadata = false;
+  s.width = s.height = 0;
+  s.node = 0;
+  s.fd = -1;
   GError* e = nullptr;
   s.conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &e);
   if (!s.conn) {
@@ -95,6 +100,30 @@ bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err) {
   }
   const char* iface = "org.freedesktop.portal.ScreenCast";
   GVariant* res = nullptr;
+
+  // Cursor metadata (mode 4) is what lets smart zoom track the pointer on
+  // Wayland. Only request it when the portal advertises support; otherwise
+  // fall back to an embedded or hidden cursor so recording still works.
+  uint32_t cursor_mode = show_cursor ? 2u : 1u;
+  if (cursor_metadata) {
+    uint32_t modes = 0;
+    GVariant* prop = g_dbus_connection_call_sync(
+        s.conn, kBus, kPath, "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", iface, "AvailableCursorModes"), G_VARIANT_TYPE("(v)"),
+        G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr);
+    if (prop) {
+      GVariant* v = nullptr;
+      g_variant_get(prop, "(v)", &v);
+      if (v && g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32))
+        modes = g_variant_get_uint32(v);
+      if (v) g_variant_unref(v);
+      g_variant_unref(prop);
+    }
+    if (modes & 4u) {
+      cursor_mode = 4u;
+      s.cursor_metadata = true;
+    }
+  }
 
   // 1. CreateSession
   bool ok = portal_request(s.conn, iface, "CreateSession", [&](const std::string& tok) {
@@ -116,14 +145,14 @@ bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err) {
   s.session_path = sh;
   g_variant_unref(res);
 
-  // 2. SelectSources (monitors only, cursor embedded or hidden)
+  // 2. SelectSources (monitors only, cursor mode chosen above)
   ok = portal_request(s.conn, iface, "SelectSources", [&](const std::string& tok) {
     GVariantBuilder b;
     g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&b, "{sv}", "handle_token", g_variant_new_string(tok.c_str()));
     g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(1));
     g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(FALSE));
-    g_variant_builder_add(&b, "{sv}", "cursor_mode", g_variant_new_uint32(show_cursor ? 2 : 1));
+    g_variant_builder_add(&b, "{sv}", "cursor_mode", g_variant_new_uint32(cursor_mode));
     return g_variant_new("(oa{sv})", s.session_path.c_str(), &b);
   }, nullptr, err);
   if (!ok) { screencast_close(s); return false; }
@@ -188,6 +217,7 @@ void screencast_close(ScreenCastSession& s) {
   }
   // pipewiresrc owns the fd while the pipeline is alive; the recorder closes it afterwards.
   s.session_path.clear();
+  s.cursor_metadata = false;
   if (s.conn) { g_object_unref(s.conn); s.conn = nullptr; }
 }
 

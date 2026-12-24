@@ -41,6 +41,7 @@ class MainWindow {
   void apply_css();
   void refresh_audio_devices();
   void update_click_card_ui();
+  void update_zoom_card_ui();
   void refresh_click_backend();
   void request_click_permission();
   void run_click_permission_helper();
@@ -82,6 +83,8 @@ class MainWindow {
   GtkWidget* click_switch_ = nullptr;
   GtkWidget* click_note_ = nullptr;
   GtkWidget* click_grant_ = nullptr;
+  GtkWidget* zoom_switch_ = nullptr;
+  GtkWidget* zoom_note_ = nullptr;
   std::vector<AudioDevice> mic_devs_, sys_devs_;
   bool audio_ok_ = false;
   Rect region_;

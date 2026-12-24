@@ -18,6 +18,7 @@ class CameraOverlay {
   GtkWidget* build_page();                 // the "Camera" tab
   void begin_recording();                  // call once a recording has started
   bool used_in_recording() const { return used_; }
+  bool active() const { return win_ != nullptr; }  // camera window currently open
   std::function<Rect()> area;              // screen area being recorded (logical)
 
  private:
