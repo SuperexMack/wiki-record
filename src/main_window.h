@@ -8,6 +8,7 @@
 #include "shortcuts.h"
 #include "tray.h"
 #include "zoom_tracker.h"
+#include "evdev_click.h"
 #include "zoom_export.h"
 #include "camera.h"
 #include "border.h"
@@ -81,6 +82,7 @@ class MainWindow {
   Config cfg_;
   Recorder recorder_;
   ZoomTracker zoom_tracker_;
+  EvdevClickWatcher evdev_clicks_;
   ZoomExporter zoom_export_;
   std::vector<Rect> monitors_;
   guint tick_id_ = 0;
@@ -90,6 +92,7 @@ class MainWindow {
   BorderDesigner border_;
   double content_scale_ = 1.0; 
   bool quit_after_ = false;
+  bool click_backend_ok_ = true;
 };
 
 }  // namespace wr
