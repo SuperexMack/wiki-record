@@ -77,6 +77,27 @@ udevadm control --reload-rules
 udevadm trigger --action=change --subsystem-match=input
 )SH";
 
+const char* kRemoveInputScript = R"SH(
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+RULE=/etc/udev/rules.d/70-wiki-record-input.rules
+USER_NAME="${1:-}"
+rm -f "$RULE"
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules || true
+  udevadm trigger --action=change --subsystem-match=input || true
+fi
+if command -v setfacl >/dev/null 2>&1 && [ -n "$USER_NAME" ] && [ "$USER_NAME" != "root" ]; then
+  for dev in /dev/input/event*; do
+    [ -e "$dev" ] || continue
+    props="$(udevadm info --query=property --name="$dev" 2>/dev/null || true)"
+    if printf '%s\n' "$props" | grep -qxE 'ID_INPUT_(MOUSE|TOUCHPAD|POINTINGSTICK)=1'; then
+      setfacl -x "u:$USER_NAME" "$dev" >/dev/null 2>&1 || true
+    fi
+  done
+fi
+)SH";
+
 std::string human_size(goffset n) {
   char buf[32];
   if (n >= (1 << 30)) std::snprintf(buf, sizeof buf, "%.1f GB", n / double(1 << 30));
@@ -486,6 +507,13 @@ GtkWidget* MainWindow::build_settings_page() {
       "for click sound and Smart Zoom");
   ON_CLICK(click_grant_, self->request_click_permission());
   gtk_box_pack_start(GTK_BOX(cs_card), click_grant_, FALSE, FALSE, 0);
+
+  click_remove_ = gtk_button_new_with_label("Remove input access…");
+  gtk_widget_set_no_show_all(click_remove_, TRUE);
+  gtk_widget_set_tooltip_text(click_remove_,
+      "Remove Wiki-Record's udev rule and revoke pointer input access for click sound and Smart Zoom");
+  ON_CLICK(click_remove_, self->request_remove_click_permission());
+  gtk_box_pack_start(GTK_BOX(cs_card), click_remove_, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), cs_card, FALSE, FALSE, 0);
   update_click_card_ui();
 
@@ -534,11 +562,13 @@ void MainWindow::refresh_audio_devices() {
 }
 
 void MainWindow::update_click_card_ui() {
-  if (!click_switch_ || !click_note_ || !click_grant_) return;
+  if (!click_switch_ || !click_note_ || !click_grant_ || !click_remove_) return;
   const bool wayland = session_is_wayland();
   gtk_widget_set_sensitive(click_switch_, click_backend_ok_);
   gtk_widget_set_visible(click_grant_, wayland && !click_backend_ok_);
   gtk_widget_set_sensitive(click_grant_, TRUE);
+  gtk_widget_set_visible(click_remove_, wayland && click_backend_ok_);
+  gtk_widget_set_sensitive(click_remove_, TRUE);
   gtk_widget_set_tooltip_text(click_switch_, click_backend_ok_
       ? nullptr
       : "Click sound and Smart Zoom need read access to /dev/input mouse and touchpad devices");
@@ -547,7 +577,8 @@ void MainWindow::update_click_card_ui() {
           ? "Click sound and Smart Zoom on Wayland need read access to mouse and touchpad devices "
             "(/dev/input). Click below to grant it (asks for administrator authentication)."
           : wayland
-              ? "Plays a soft mouse-click effect in the recording using mouse button events (Wayland)."
+              ? "Plays a soft mouse-click effect in the recording using mouse button events "
+                "(Wayland). Pointer input access is enabled; you can remove it below."
               : "Plays a soft mouse-click effect in the recording whenever you click.";
   gtk_label_set_text(GTK_LABEL(click_note_), text);
 }
@@ -643,6 +674,73 @@ void MainWindow::run_click_permission_helper() {
   }, this);
 }
 
+void MainWindow::request_remove_click_permission() {
+  if (!session_is_wayland() || !EvdevClickWatcher::available()) {
+    refresh_click_backend();
+    return;
+  }
+  GtkWidget* dlg = gtk_message_dialog_new(
+      GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Remove pointer input access on Wayland?");
+  gtk_message_dialog_format_secondary_text(
+      GTK_MESSAGE_DIALOG(dlg),
+      "This removes the udev rule installed by Wiki-Record and revokes the read access it gave "
+      "to mouse and touchpad event devices.\n\n"
+      "Click sound and Smart Zoom will be disabled until input access is granted again. "
+      "Administrator authentication is required.");
+  gtk_dialog_add_button(GTK_DIALOG(dlg), "Cancel", GTK_RESPONSE_CANCEL);
+  gtk_dialog_add_button(GTK_DIALOG(dlg), "Remove", GTK_RESPONSE_ACCEPT);
+  gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_CANCEL);
+  g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint response, gpointer data) {
+    auto* self = static_cast<MainWindow*>(data);
+    gtk_widget_destroy(GTK_WIDGET(d));
+    if (response == GTK_RESPONSE_ACCEPT) self->run_remove_click_permission_helper();
+  }), this);
+  gtk_widget_show_all(dlg);
+}
+
+void MainWindow::run_remove_click_permission_helper() {
+  gchar* pkexec = g_find_program_in_path("pkexec");
+  if (!pkexec) {
+    show_remove_click_permission_error(
+        "PolicyKit's pkexec was not found. Install policykit-1 or remove the rule manually.");
+    return;
+  }
+  const gchar* user = g_get_user_name();
+  const gchar* argv[] = {pkexec, "/bin/sh", "-c", kRemoveInputScript, "wiki-record",
+                         user ? user : "", nullptr};
+  GError* e = nullptr;
+  GPid pid = 0;
+  gboolean ok = g_spawn_async(
+      nullptr, const_cast<gchar**>(argv), nullptr,
+      GSpawnFlags(G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL |
+                  G_SPAWN_STDERR_TO_DEV_NULL),
+      nullptr, nullptr, &pid, &e);
+  g_free(pkexec);
+  if (!ok) {
+    std::string msg = e ? e->message : "Failed to launch pkexec";
+    g_clear_error(&e);
+    show_remove_click_permission_error(msg);
+    return;
+  }
+  if (click_remove_) gtk_widget_set_sensitive(click_remove_, FALSE);
+  set_status("Waiting for administrator permission…");
+  g_child_watch_add(pid, +[](GPid p, gint status, gpointer data) {
+    auto* self = static_cast<MainWindow*>(data);
+    g_spawn_close_pid(p);
+    GError* err = nullptr;
+    if (!g_spawn_check_wait_status(status, &err)) {
+      std::string msg = err ? err->message : "Permission request was cancelled or failed";
+      g_clear_error(&err);
+      self->show_remove_click_permission_error(msg);
+      return;
+    }
+    self->set_status("Removing pointer input access…");
+    self->click_check_tries_ = 0;
+    self->poll_click_backend_removed();
+  }, this);
+}
+
 void MainWindow::poll_click_backend() {
   if (!session_is_wayland() || EvdevClickWatcher::available()) {
     refresh_click_backend();
@@ -664,6 +762,28 @@ void MainWindow::poll_click_backend() {
       "Try replugging the mouse or log out and back in.");
 }
 
+void MainWindow::poll_click_backend_removed() {
+  if (!session_is_wayland() || !EvdevClickWatcher::available()) {
+    refresh_click_backend();
+    if (!click_backend_ok_) {
+      set_status("Pointer input access removed");
+      return;
+    }
+  }
+  if (++click_check_tries_ <= 15) {
+    g_timeout_add(300, +[](gpointer data) -> gboolean {
+      static_cast<MainWindow*>(data)->poll_click_backend_removed();
+      return G_SOURCE_REMOVE;
+    }, this);
+    return;
+  }
+  refresh_click_backend();
+  show_remove_click_permission_error(
+      "The udev rule was removed, but pointer input is still readable. This usually means "
+      "your user was added to the input group outside Wiki-Record, or the system grants "
+      "read access to input devices. Remove that access or log out and back in.");
+}
+
 void MainWindow::show_click_permission_error(const std::string& detail) {
   if (click_grant_) gtk_widget_set_sensitive(click_grant_, TRUE);
   GtkWidget* dlg = gtk_message_dialog_new(
@@ -674,6 +794,18 @@ void MainWindow::show_click_permission_error(const std::string& detail) {
       "%s\n\nYou can also grant access manually:\n"
       "  sudo usermod -aG input \"$USER\"\n"
       "then log out and back in.", detail.c_str());
+  g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) {
+    gtk_widget_destroy(GTK_WIDGET(d));
+  }), nullptr);
+  gtk_widget_show_all(dlg);
+}
+
+void MainWindow::show_remove_click_permission_error(const std::string& detail) {
+  if (click_remove_) gtk_widget_set_sensitive(click_remove_, TRUE);
+  GtkWidget* dlg = gtk_message_dialog_new(
+      GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+      GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Could not remove pointer input access");
+  gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", detail.c_str());
   g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint, gpointer) {
     gtk_widget_destroy(GTK_WIDGET(d));
   }), nullptr);

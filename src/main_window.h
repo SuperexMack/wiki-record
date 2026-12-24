@@ -45,8 +45,12 @@ class MainWindow {
   void refresh_click_backend();
   void request_click_permission();
   void run_click_permission_helper();
+  void request_remove_click_permission();
+  void run_remove_click_permission_helper();
   void poll_click_backend();
+  void poll_click_backend_removed();
   void show_click_permission_error(const std::string& detail);
+  void show_remove_click_permission_error(const std::string& detail);
   void choose_region(bool for_screenshot);
   void screenshot(const Rect& logical_area);
   bool begin_zoom(const std::string& path, const ZoomLog& log);
@@ -83,6 +87,7 @@ class MainWindow {
   GtkWidget* click_switch_ = nullptr;
   GtkWidget* click_note_ = nullptr;
   GtkWidget* click_grant_ = nullptr;
+  GtkWidget* click_remove_ = nullptr;
   GtkWidget* zoom_switch_ = nullptr;
   GtkWidget* zoom_note_ = nullptr;
   std::vector<AudioDevice> mic_devs_, sys_devs_;
