@@ -1,6 +1,7 @@
 #include "config.h"
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <cstdio>
 #include <string>
 
 namespace wr {
@@ -57,6 +58,19 @@ Config Config::load() {
     c.zoom_level = geti("zoom_level", c.zoom_level);
     c.keep_original = getb("keep_original", c.keep_original);
     c.click_sound = getb("click_sound", c.click_sound);
+    c.live_blur = getb("live_blur", c.live_blur);
+    const std::string regions = gets("live_blur_areas", "");
+    if (!regions.empty()) {
+      gchar** parts = g_strsplit(regions.c_str(), ";", -1);
+      for (gchar** p = parts; p && *p; ++p) {
+        int x = 0, y = 0, w = 0, h = 0;
+        if (std::sscanf(*p, "%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w > 0 && h > 0 &&
+            w <= 100000 && h <= 100000) {
+          c.live_blur_areas.push_back(LiveBlurArea{x, y, w, h});
+        }
+      }
+      g_strfreev(parts);
+    }
   }
   g_key_file_free(kf);
   if (c.fps < 5 || c.fps > 120) c.fps = 30;
@@ -83,6 +97,15 @@ void Config::save() const {
   g_key_file_set_integer(kf, "main", "zoom_level", zoom_level);
   g_key_file_set_boolean(kf, "main", "keep_original", keep_original);
   g_key_file_set_boolean(kf, "main", "click_sound", click_sound);
+  g_key_file_set_boolean(kf, "main", "live_blur", live_blur);
+  std::string regions;
+  for (const LiveBlurArea& a : live_blur_areas) {
+    if (!regions.empty()) regions += ";";
+    gchar* one = g_strdup_printf("%d,%d,%d,%d", a.x, a.y, a.w, a.h);
+    regions += one;
+    g_free(one);
+  }
+  g_key_file_set_string(kf, "main", "live_blur_areas", regions.c_str());
   gchar* dir = g_path_get_dirname(config_path().c_str());
   g_mkdir_with_parents(dir, 0700);
   g_free(dir);

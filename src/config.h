@@ -1,7 +1,13 @@
 #pragma once
 #include <string>
+#include <vector>
 
 namespace wr {
+
+struct LiveBlurArea {
+  int x = 0, y = 0, w = 0, h = 0;
+  bool valid() const { return w > 0 && h > 0; }
+};
 
 struct Config {
   int fps = 30;
@@ -18,6 +24,8 @@ struct Config {
   int zoom_level = 1;
   bool keep_original = true;
   bool click_sound = true;
+  bool live_blur = false;
+  std::vector<LiveBlurArea> live_blur_areas;
 
   static Config load();
   void save() const;

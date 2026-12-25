@@ -1,5 +1,6 @@
 #include "recorder.h"
 #include "border.h"
+#include "privacy_blur.h"
 #include <gst/app/gstappsrc.h>
 #include <gst/video/video.h>
 #include <glib/gstdio.h>
@@ -34,6 +35,38 @@ bool has_element(const char* name) {
 int quantizer_for(int quality) {
   static const int q[3] = {30, 25, 20};
   return q[std::clamp(quality, 0, 2)];
+}
+
+struct LiveBlurOverlay {
+  std::vector<BlurRule> rules;
+};
+
+void live_blur_draw_cb(GstElement*, cairo_t* cr, guint64, guint64, gpointer data) {
+  auto* ov = static_cast<LiveBlurOverlay*>(data);
+  if (!ov || !cr) return;
+  cairo_surface_t* surface = cairo_get_target(cr);
+  if (!surface || cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) return;
+  const int W = cairo_image_surface_get_width(surface);
+  const int H = cairo_image_surface_get_height(surface);
+  if (W <= 0 || H <= 0) return;
+  for (const BlurRule& r : ov->rules) {
+    if (!r.rect_valid()) continue;
+    const int x = int(std::lround(r.x * W));
+    const int y = int(std::lround(r.y * H));
+    const int w = int(std::lround(r.w * W));
+    const int h = int(std::lround(r.h * H));
+    if (w >= 2 && h >= 2) blur_surface_region(surface, x, y, w, h, 0);
+  }
+}
+
+void attach_live_blur(GstElement* pipeline, const std::vector<BlurRule>& rules) {
+  GstElement* el = gst_bin_get_by_name(GST_BIN(pipeline), "liveblur");
+  if (!el) return;
+  auto* ov = new LiveBlurOverlay{rules};
+  g_object_set_data_full(G_OBJECT(el), "wr-live-blur", ov,
+                         [](gpointer p) { delete static_cast<LiveBlurOverlay*>(p); });
+  g_signal_connect(el, "draw", G_CALLBACK(live_blur_draw_cb), ov);
+  gst_object_unref(el);
 }
 
 }  // namespace
@@ -113,11 +146,19 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
           " ! video/x-raw,framerate=" + std::to_string(fps) + "/1";
   }
 
+  // Live privacy blur is applied to the ordinary screen frames during capture,
+  // so the selected areas stay blurred in the recording for the whole video.
+  const bool live_blur = o.live_blur && !o.live_blur_rules.empty();
+  const std::string live =
+      live_blur
+          ? " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=liveblur"
+          : "";
   // The border is drawn on BGRx frames before they are converted for the encoder.
   const std::string border = o.border_style >= 0
       ? " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=border" : "";
   std::string enc =
-      " ! queue leaky=downstream max-size-buffers=8 max-size-bytes=0 max-size-time=0" + border +
+      " ! queue leaky=downstream max-size-buffers=8 max-size-bytes=0 max-size-time=0" + live +
+      border +
       " ! videoconvert ! video/x-raw,format=I420"
       " ! x264enc tune=zerolatency speed-preset=ultrafast pass=quant quantizer=" +
       std::to_string(quantizer_for(o.quality)) + " key-int-max=" + std::to_string(fps * 2) +
@@ -177,6 +218,11 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
       return false;
     }
   }
+  if (((opts.live_blur && !opts.live_blur_rules.empty()) || opts.border_style >= 0) &&
+      !has_element("cairooverlay")) {
+    err = "Missing GStreamer element 'cairooverlay'. Install gstreamer1.0-plugins-bad.";
+    return false;
+  }
   opts_ = opts;
   wayland_ = session_is_wayland();
   {
@@ -208,6 +254,8 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
     }
     return false;
   }
+  if (opts_.live_blur && !opts_.live_blur_rules.empty())
+    attach_live_blur(pipeline_, opts_.live_blur_rules);
   if (opts_.border_style >= 0) attach_border(pipeline_, opts_.border_style);
   if (cursor_overlay_) attach_cursor_overlay();
   if (opts_.click_sound) {

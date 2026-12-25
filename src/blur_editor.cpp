@@ -24,25 +24,36 @@ GtkWidget* muted_label(const char* text) {
   return l;
 }
 
-GtkWidget* make_time_fields(GtkWidget** h, GtkWidget** m, GtkWidget** s) {
+GtkWidget* make_time_fields(GtkWidget** h, GtkWidget** m, GtkWidget** s, GtkWidget** ms,
+                           GtkWidget** us) {
   GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-  auto spin = [](double lo, double hi, bool wrap) {
+  auto spin = [](double lo, double hi, bool wrap, int width) {
     GtkWidget* w = gtk_spin_button_new_with_range(lo, hi, 1);
     gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(w), TRUE);
     gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(w), wrap);
-    gtk_entry_set_width_chars(GTK_ENTRY(w), 2);
-    gtk_entry_set_max_width_chars(GTK_ENTRY(w), 2);
-    gtk_widget_set_size_request(w, 52, -1);
+    gtk_entry_set_width_chars(GTK_ENTRY(w), width);
+    gtk_entry_set_max_width_chars(GTK_ENTRY(w), width);
+    gtk_widget_set_size_request(w, width == 2 ? 48 : 44, -1);
     return w;
   };
-  *h = spin(0, 99, false);
-  *m = spin(0, 59, true);
-  *s = spin(0, 59, true);
+  *h = spin(0, 99, false, 2);
+  *m = spin(0, 59, true, 2);
+  *s = spin(0, 59, true, 2);
+  *ms = spin(0, 999, true, 3);
+  *us = spin(0, 999, true, 3);
+  gtk_widget_set_tooltip_text(*h, "Hours");
+  gtk_widget_set_tooltip_text(*m, "Minutes");
+  gtk_widget_set_tooltip_text(*s, "Seconds");
+  gtk_widget_set_tooltip_text(*ms, "Milliseconds (0–999)");
+  gtk_widget_set_tooltip_text(*us, "Microseconds (0–999)");
   gtk_box_pack_start(GTK_BOX(box), *h, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(box), gtk_label_new(":"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(box), *m, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(box), gtk_label_new(":"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(box), *s, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), gtk_label_new("."), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), *ms, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), *us, FALSE, FALSE, 0);
   return box;
 }
 
@@ -53,6 +64,11 @@ BlurEditor::~BlurEditor() {
 }
 
 void BlurEditor::teardown_preview() {
+  if (play_timer_) {
+    g_source_remove(play_timer_);
+    play_timer_ = 0;
+  }
+  playing_ = false;
   if (seek_debounce_id_) {
     g_source_remove(seek_debounce_id_);
     seek_debounce_id_ = 0;
@@ -72,6 +88,7 @@ void BlurEditor::teardown_preview() {
     frame_w_ = frame_h_ = 0;
     have_frame_ = false;
   }
+  frame_pts_ns_.store(-1);
   duration_ = 0.0;
   duration_ready_ = false;
   dragging_ = false;
@@ -113,23 +130,37 @@ GtkWidget* BlurEditor::build_page(std::function<std::string()> default_dir,
   g_signal_connect(preview_, "motion-notify-event", G_CALLBACK(on_preview_motion), this);
   gtk_box_pack_start(GTK_BOX(page_), preview_, FALSE, FALSE, 0);
 
+  GtkWidget* prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  play_btn_ = gtk_button_new_with_label("▶ Play preview");
+  gtk_widget_set_sensitive(play_btn_, FALSE);
+  g_signal_connect(play_btn_, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+    static_cast<BlurEditor*>(d)->toggle_preview_playback();
+  }), this);
+  GtkWidget* pnote = muted_label("Play the video to check your blur boxes before exporting.");
+  gtk_label_set_line_wrap(GTK_LABEL(pnote), FALSE);
+  gtk_label_set_ellipsize(GTK_LABEL(pnote), PANGO_ELLIPSIZE_END);
+  gtk_widget_set_hexpand(pnote, TRUE);
+  gtk_box_pack_start(GTK_BOX(prow), play_btn_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(prow), pnote, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(page_), prow, FALSE, FALSE, 0);
+
   GtkWidget* tcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   add_class(tcard, "card");
   gtk_box_pack_start(GTK_BOX(tcard), muted_label("BLUR TIMINGS"), FALSE, FALSE, 0);
   GtkWidget* thinfo = muted_label(
-      "Each timing has its own start/end time and blur box. Set the times, "
-      "then drag a box on the preview. Use “Add more timing” to blur other "
-      "places at different times.");
+      "Each timing has its own start/end time (precision: milliseconds and "
+      "microseconds) and blur box. Set the times, then drag a box on the "
+      "preview. Use “Add more timing” to blur other places at different times.");
   gtk_label_set_line_wrap(GTK_LABEL(thinfo), TRUE);
   gtk_box_pack_start(GTK_BOX(tcard), thinfo, FALSE, FALSE, 0);
 
   GtkWidget* grid = gtk_grid_new();
   gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
   gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
-  GtkWidget* srow = make_time_fields(&start_h_, &start_m_, &start_s_);
-  GtkWidget* erow = make_time_fields(&end_h_, &end_m_, &end_s_);
-  GtkWidget* sl = gtk_label_new("Start (H : M : S)");
-  GtkWidget* el = gtk_label_new("End (H : M : S)");
+  GtkWidget* srow = make_time_fields(&start_h_, &start_m_, &start_s_, &start_ms_, &start_us_);
+  GtkWidget* erow = make_time_fields(&end_h_, &end_m_, &end_s_, &end_ms_, &end_us_);
+  GtkWidget* sl = gtk_label_new("Start (H : M : S . ms µs)");
+  GtkWidget* el = gtk_label_new("End (H : M : S . ms µs)");
   gtk_label_set_xalign(GTK_LABEL(sl), 0);
   gtk_label_set_xalign(GTK_LABEL(el), 0);
   gtk_grid_attach(GTK_GRID(grid), sl, 0, 0, 1, 1);
@@ -138,7 +169,8 @@ GtkWidget* BlurEditor::build_page(std::function<std::string()> default_dir,
   gtk_grid_attach(GTK_GRID(grid), erow, 1, 1, 1, 1);
   gtk_box_pack_start(GTK_BOX(tcard), grid, FALSE, FALSE, 0);
 
-  for (GtkWidget* spin : {start_h_, start_m_, start_s_, end_h_, end_m_, end_s_}) {
+  for (GtkWidget* spin : {start_h_, start_m_, start_s_, start_ms_, start_us_, end_h_, end_m_,
+                          end_s_, end_ms_, end_us_}) {
     g_signal_connect(spin, "value-changed", G_CALLBACK(+[](GtkSpinButton*, gpointer d) {
       static_cast<BlurEditor*>(d)->on_time_fields_changed();
     }), this);
@@ -236,63 +268,82 @@ void BlurEditor::set_status(const std::string& text, bool error) {
 }
 
 std::string BlurEditor::format_time(double seconds) const {
-  int total = std::max(0, int(std::floor(seconds + 1e-6)));
-  int h = total / 3600, m = (total / 60) % 60, s = total % 60;
-  gchar* t = g_strdup_printf("%02d:%02d:%02d", h, m, s);
+  const long long total_us = std::max(0LL, (long long)std::llround(seconds * 1e6));
+  const long long h = total_us / 3600000000LL;
+  const long long rem = total_us % 3600000000LL;
+  const long long m = rem / 60000000LL;
+  const long long rem2 = rem % 60000000LL;
+  const long long s = rem2 / 1000000LL;
+  const long long frac = rem2 % 1000000LL;
+  gchar* t = g_strdup_printf("%02lld:%02lld:%02lld.%06lld", h, m, s, frac);
   std::string out = t;
   g_free(t);
   return out;
 }
 
-int BlurEditor::read_hms(GtkWidget* h, GtkWidget* m, GtkWidget* s) const {
-  if (!h || !m || !s) return 0;
-  return gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(h)) * 3600 +
-         gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(m)) * 60 +
-         gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s));
+double BlurEditor::read_time_fields(GtkWidget* h, GtkWidget* m, GtkWidget* s, GtkWidget* ms,
+                                    GtkWidget* us) const {
+  if (!h || !m || !s || !ms || !us) return 0.0;
+  const long long total_us = (long long)gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(h)) *
+                                 3600000000LL +
+                             (long long)gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(m)) *
+                                 60000000LL +
+                             (long long)gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s)) *
+                                 1000000LL +
+                             (long long)gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ms)) *
+                                 1000LL +
+                             (long long)gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(us));
+  return double(total_us) / 1e6;
 }
 
-void BlurEditor::set_hms(GtkWidget* h, GtkWidget* m, GtkWidget* s, int total) {
-  if (!h || !m || !s) return;
-  total = std::max(0, total);
-  gtk_spin_button_set_value(GTK_SPIN_BUTTON(h), double(total / 3600));
-  gtk_spin_button_set_value(GTK_SPIN_BUTTON(m), double((total / 60) % 60));
-  gtk_spin_button_set_value(GTK_SPIN_BUTTON(s), double(total % 60));
+void BlurEditor::set_time_fields(GtkWidget* h, GtkWidget* m, GtkWidget* s, GtkWidget* ms,
+                                 GtkWidget* us, double total) const {
+  if (!h || !m || !s || !ms || !us) return;
+  const long long total_us = std::max(0LL, (long long)std::llround(total * 1e6));
+  const long long hh = total_us / 3600000000LL;
+  const long long rem = total_us % 3600000000LL;
+  const long long mm = rem / 60000000LL;
+  const long long rem2 = rem % 60000000LL;
+  const long long ss = rem2 / 1000000LL;
+  const long long frac = rem2 % 1000000LL;
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(h), double(std::min<long long>(hh, 99)));
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(m), double(mm));
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(s), double(ss));
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(ms), double(frac / 1000));
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(us), double(frac % 1000));
 }
 
-bool BlurEditor::read_active_time_range(int& start_s, int& end_s, std::string& err) const {
+bool BlurEditor::read_active_time_range(double& start_s, double& end_s, std::string& err) const {
   if (duration_ <= 0) {
     err = "Video is still loading";
     return false;
   }
-  start_s = read_hms(start_h_, start_m_, start_s_);
-  end_s = read_hms(end_h_, end_m_, end_s_);
-  if (end_s <= start_s) {
+  start_s = read_time_fields(start_h_, start_m_, start_s_, start_ms_, start_us_);
+  end_s = read_time_fields(end_h_, end_m_, end_s_, end_ms_, end_us_);
+  if (end_s <= start_s + 1e-9) {
     err = "End time must be after start time";
     return false;
   }
-  if (double(end_s) > duration_ + 0.5) {
+  if (end_s > duration_ + 1e-3) {
     err = "End time is past the end of the video (" + format_time(duration_) + ")";
     return false;
   }
   return true;
 }
 
-int BlurEditor::default_end_seconds() const {
-  if (duration_ <= 0.0) return 1;
-  int end_s = std::max(1, int(std::floor(duration_ + 1e-6)));
-  if (double(end_s) > duration_ + 0.5) end_s = std::max(1, int(std::ceil(duration_ - 0.5)));
-  return end_s;
+double BlurEditor::default_end_seconds() const {
+  return duration_ > 0.0 ? duration_ : 1.0;
 }
 
 void BlurEditor::update_timing_fields() {
   updating_timing_ui_ = true;
   if (active_timing_ >= 0 && active_timing_ < int(timings_.size())) {
     const Timing& t = timings_[active_timing_];
-    set_hms(start_h_, start_m_, start_s_, t.start_s);
-    set_hms(end_h_, end_m_, end_s_, t.end_s);
+    set_time_fields(start_h_, start_m_, start_s_, start_ms_, start_us_, t.start_s);
+    set_time_fields(end_h_, end_m_, end_s_, end_ms_, end_us_, t.end_s);
   } else {
-    set_hms(start_h_, start_m_, start_s_, 0);
-    set_hms(end_h_, end_m_, end_s_, 0);
+    set_time_fields(start_h_, start_m_, start_s_, start_ms_, start_us_, 0.0);
+    set_time_fields(end_h_, end_m_, end_s_, end_ms_, end_us_, 0.0);
   }
   updating_timing_ui_ = false;
 }
@@ -301,8 +352,8 @@ void BlurEditor::on_time_fields_changed() {
   if (updating_timing_ui_) return;
   if (active_timing_ < 0 || active_timing_ >= int(timings_.size())) return;
   Timing& t = timings_[active_timing_];
-  t.start_s = read_hms(start_h_, start_m_, start_s_);
-  t.end_s = read_hms(end_h_, end_m_, end_s_);
+  t.start_s = read_time_fields(start_h_, start_m_, start_s_, start_ms_, start_us_);
+  t.end_s = read_time_fields(end_h_, end_m_, end_s_, end_ms_, end_us_);
   refresh_timings_ui();
   update_controls_state();
   gtk_widget_queue_draw(preview_);
@@ -311,7 +362,7 @@ void BlurEditor::on_time_fields_changed() {
 void BlurEditor::add_timing() {
   if (!video_path_.empty() && duration_ > 0) {
     Timing t;
-    t.start_s = 0;
+    t.start_s = 0.0;
     t.end_s = default_end_seconds();
     timings_.push_back(t);
     active_timing_ = int(timings_.size()) - 1;
@@ -380,11 +431,11 @@ bool BlurEditor::collect_rules(std::vector<BlurRule>& out, std::string& err) con
   }
   for (size_t i = 0; i < timings_.size(); ++i) {
     const Timing& t = timings_[i];
-    if (t.end_s <= t.start_s) {
+    if (t.end_s <= t.start_s + 1e-9) {
       err = "Timing #" + std::to_string(i + 1) + ": end time must be after start time";
       return false;
     }
-    if (double(t.end_s) > duration_ + 0.5) {
+    if (t.end_s > duration_ + 1e-3) {
       err = "Timing #" + std::to_string(i + 1) + ": end time is past the end of the video (" +
             format_time(duration_) + ")";
       return false;
@@ -399,8 +450,8 @@ bool BlurEditor::collect_rules(std::vector<BlurRule>& out, std::string& err) con
     rule.y = t.y;
     rule.w = t.w;
     rule.h = t.h;
-    rule.start = double(t.start_s);
-    rule.end = double(t.end_s);
+    rule.start = t.start_s;
+    rule.end = t.end_s;
     out.push_back(rule);
   }
   return true;
@@ -457,6 +508,7 @@ bool BlurEditor::load_video(const std::string& path, std::string& err) {
   active_timing_ = -1;
   preview_time_ = 0.0;
   seek_target_ = -1.0;
+  frame_pts_ns_.store(-1);
   duration_ = 0.0;
   duration_ready_ = false;
   dragging_ = false;
@@ -504,7 +556,7 @@ bool BlurEditor::load_video(const std::string& path, std::string& err) {
   GstCaps* caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "BGRx", nullptr);
   g_object_set(filter, "caps", caps, nullptr);
   gst_caps_unref(caps);
-  g_object_set(sink, "max-buffers", 2u, "drop", TRUE, "sync", FALSE, nullptr);
+  g_object_set(sink, "max-buffers", 2u, "drop", TRUE, "sync", TRUE, nullptr);
   gst_bin_add_many(GST_BIN(bin), conv, filter, sink, nullptr);
   gst_element_link_many(conv, filter, sink, nullptr);
   GstPad* conv_pad = gst_element_get_static_pad(conv, "sink");
@@ -569,6 +621,7 @@ void BlurEditor::process_sample(GstSample* sample) {
   if (!caps || !gst_video_info_from_caps(&info, caps)) return;
   GstBuffer* buf = gst_sample_get_buffer(sample);
   if (!buf) return;
+  if (GST_BUFFER_PTS_IS_VALID(buf)) frame_pts_ns_.store(GST_BUFFER_PTS(buf));
   GstVideoFrame vf;
   if (!gst_video_frame_map(&vf, &info, buf, GST_MAP_READ)) return;
   const int w = GST_VIDEO_INFO_WIDTH(&info);
@@ -614,7 +667,37 @@ gboolean BlurEditor::preview_bus_cb(GstBus*, GstMessage* msg, gpointer self) {
       if (dbg && *dbg) { text += " ("; text += dbg; text += ")"; }
       g_clear_error(&e);
       g_free(dbg);
+      if (ed->playing_) {
+        ed->playing_ = false;
+        if (ed->play_timer_) {
+          g_source_remove(ed->play_timer_);
+          ed->play_timer_ = 0;
+        }
+        if (ed->playbin_) gst_element_set_state(ed->playbin_, GST_STATE_PAUSED);
+        ed->update_controls_state();
+      }
       ed->set_status("Could not load this video: " + text, true);
+      break;
+    }
+    case GST_MESSAGE_EOS: {
+      if (ed->playing_) {
+        ed->playing_ = false;
+        if (ed->play_timer_) {
+          g_source_remove(ed->play_timer_);
+          ed->play_timer_ = 0;
+        }
+        if (ed->playbin_) gst_element_set_state(ed->playbin_, GST_STATE_PAUSED);
+        if (ed->duration_ > 0) ed->preview_time_ = ed->duration_;
+        if (ed->seek_scale_) {
+          ed->syncing_ui_ = true;
+          gtk_range_set_value(GTK_RANGE(ed->seek_scale_), ed->preview_time_);
+          ed->syncing_ui_ = false;
+        }
+        ed->update_preview_labels();
+        ed->update_controls_state();
+        if (ed->preview_) gtk_widget_queue_draw(ed->preview_);
+        ed->set_status("Preview finished. Press Play to watch again.");
+      }
       break;
     }
     case GST_MESSAGE_ASYNC_DONE:
@@ -642,7 +725,7 @@ void BlurEditor::apply_duration_ui() {
     duration_ready_ = true;
     timings_.clear();
     Timing first;
-    first.start_s = 0;
+    first.start_s = 0.0;
     first.end_s = default_end_seconds();
     timings_.push_back(first);
     active_timing_ = 0;
@@ -708,7 +791,11 @@ void BlurEditor::update_controls_state() {
                                       timings_[active_timing_].has_area);
   gtk_widget_set_sensitive(seek_scale_, !b && duration_ > 0);
   gtk_widget_set_sensitive(preview_, !b);
-  for (GtkWidget* spin : {start_h_, start_m_, start_s_, end_h_, end_m_, end_s_})
+  gtk_widget_set_sensitive(play_btn_, !b && ready);
+  if (play_btn_)
+    gtk_button_set_label(GTK_BUTTON(play_btn_), playing_ ? "⏸ Pause preview" : "▶ Play preview");
+  for (GtkWidget* spin : {start_h_, start_m_, start_s_, start_ms_, start_us_, end_h_, end_m_,
+                          end_s_, end_ms_, end_us_})
     gtk_widget_set_sensitive(spin, !b && ready && has_active);
 }
 
@@ -1018,7 +1105,7 @@ void BlurEditor::add_rule_from_drag() {
     set_status("Selection too small — drag a larger box.", true);
     return;
   }
-  int start_s = 0, end_s = 0;
+  double start_s = 0.0, end_s = 0.0;
   std::string terr;
   if (!read_active_time_range(start_s, end_s, terr)) {
     set_status(terr, true);
@@ -1068,10 +1155,93 @@ gboolean BlurEditor::seek_debounce_cb(gpointer self) {
 void BlurEditor::perform_seek() {
   if (!playbin_ || duration_ <= 0 || seek_target_ < 0) return;
   const double t = std::clamp(seek_target_, 0.0, std::max(0.0, duration_ - 0.05));
+  seek_target_ = -1.0;
   gst_element_seek_simple(
       playbin_, GST_FORMAT_TIME,
       GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
       gint64(t * double(GST_SECOND)));
+}
+
+void BlurEditor::toggle_preview_playback() {
+  if (!playbin_ || duration_ <= 0 || exporter_.busy()) return;
+  if (playing_) {
+    pause_preview();
+    set_status("Preview paused. Drag to seek or press Play to continue.");
+    return;
+  }
+  if (preview_time_ >= duration_ - 0.02) preview_time_ = 0.0;
+  if (seek_debounce_id_) {
+    g_source_remove(seek_debounce_id_);
+    seek_debounce_id_ = 0;
+  }
+  seek_target_ = -1.0;
+  syncing_ui_ = true;
+  if (seek_scale_)
+    gtk_range_set_value(GTK_RANGE(seek_scale_),
+                        std::clamp(preview_time_, 0.0, std::max(0.0, duration_)));
+  syncing_ui_ = false;
+  update_preview_labels();
+  frame_pts_ns_.store(gint64(std::max(0.0, preview_time_) * double(GST_SECOND)));
+  gst_element_seek_simple(
+      playbin_, GST_FORMAT_TIME,
+      GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+      gint64(std::max(0.0, preview_time_) * double(GST_SECOND)));
+  if (gst_element_set_state(playbin_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+    set_status("Could not start preview playback", true);
+    return;
+  }
+  playing_ = true;
+  if (!play_timer_) play_timer_ = g_timeout_add(50, playback_tick_cb, this);
+  update_controls_state();
+  set_status("Playing preview — press Pause to stop.");
+}
+
+void BlurEditor::pause_preview() {
+  if (play_timer_) {
+    g_source_remove(play_timer_);
+    play_timer_ = 0;
+  }
+  const bool was = playing_;
+  playing_ = false;
+  if (playbin_) {
+    if (was) {
+      const gint64 pts = frame_pts_ns_.load();
+      if (pts >= 0)
+        preview_time_ = std::clamp(double(pts) / double(GST_SECOND), 0.0,
+                                   std::max(0.0, duration_));
+    }
+    gst_element_set_state(playbin_, GST_STATE_PAUSED);
+  }
+  if (seek_scale_ && duration_ > 0) {
+    syncing_ui_ = true;
+    gtk_range_set_value(GTK_RANGE(seek_scale_),
+                        std::clamp(preview_time_, 0.0, std::max(0.0, duration_)));
+    syncing_ui_ = false;
+  }
+  update_preview_labels();
+  update_controls_state();
+  if (preview_) gtk_widget_queue_draw(preview_);
+}
+
+gboolean BlurEditor::playback_tick_cb(gpointer self) {
+  auto* ed = static_cast<BlurEditor*>(self);
+  if (!ed->playing_ || !ed->playbin_) {
+    ed->play_timer_ = 0;
+    return G_SOURCE_REMOVE;
+  }
+  if (ed->seek_target_ >= 0 || ed->seek_debounce_id_) return G_SOURCE_CONTINUE;
+  const gint64 pts = ed->frame_pts_ns_.load();
+  if (pts >= 0) {
+    ed->preview_time_ = std::clamp(double(pts) / double(GST_SECOND), 0.0,
+                                   std::max(0.0, ed->duration_));
+    if (ed->seek_scale_) {
+      ed->syncing_ui_ = true;
+      gtk_range_set_value(GTK_RANGE(ed->seek_scale_), ed->preview_time_);
+      ed->syncing_ui_ = false;
+    }
+    ed->update_preview_labels();
+  }
+  return G_SOURCE_CONTINUE;
 }
 
 void BlurEditor::apply_blur() {
@@ -1086,6 +1256,7 @@ void BlurEditor::apply_blur() {
     set_status(err, true);
     return;
   }
+  if (playing_) pause_preview();
   size_t slash = video_path_.find_last_of('/');
   size_t dot = video_path_.find_last_of('.');
   std::string base = video_path_;

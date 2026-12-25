@@ -53,6 +53,9 @@ class MainWindow {
   void show_click_permission_error(const std::string& detail);
   void show_remove_click_permission_error(const std::string& detail);
   void choose_region(bool for_screenshot);
+  void add_live_blur_area();
+  void refresh_live_blur_ui();
+  void update_live_blur_controls();
   void screenshot(const Rect& logical_area);
   bool begin_zoom(const std::string& path, const ZoomLog& log);
   Rect to_capture(const Rect& logical, int scale) const;
@@ -77,6 +80,12 @@ class MainWindow {
   GtkWidget* area_region_ = nullptr;
   GtkWidget* region_btn_ = nullptr;
   GtkWidget* region_label_ = nullptr;
+  GtkWidget* live_blur_switch_ = nullptr;
+  GtkWidget* live_blur_list_ = nullptr;
+  GtkWidget* live_blur_add_btn_ = nullptr;
+  GtkWidget* live_blur_clear_btn_ = nullptr;
+  GtkWidget* live_blur_note_ = nullptr;
+  std::vector<GtkWidget*> live_blur_remove_btns_;
   GtkWidget* mic_switch_ = nullptr;
   GtkWidget* sys_switch_ = nullptr;
   GtkWidget* mic_mute_ = nullptr;

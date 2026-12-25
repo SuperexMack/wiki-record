@@ -51,12 +51,14 @@
 - Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
 - MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality.
 - Optional mouse cursor, recording timer and status indicator.
+- **Live privacy blur while recording** (X11 and Wayland): on the **Record** tab, turn on **PRIVACY BLUR (LIVE DURING RECORDING)** and add one or more exact **W×H** areas with the full-screen drag selector. Every selected area stays blurred for the entire recording, in place on every frame; use **Remove** / **Clear all** to edit the list. Switch it **off** to record with no blur at all. The selected areas (and switch state) are saved in your config for next time.
 
 ### Video Blur
 
 - Open the **Blur** tab and choose any recorded video (opens your recordings folder; browse anywhere).
-- Set the start and end time in hours, minutes and seconds, scrub the preview, then drag a box over the video to add a blur area of that exact size.
-- Click **+ Add more timing** to add another independent time range, set its start/end and drag its own box; each area is blurred only during its exact time span in the output.
+- Set the start and end time in `H : M : S . ms µs` — supports **milliseconds and microseconds** (e.g. a 1–2 ms blur window), scrub the preview, then drag a box over the video to add a blur area of that exact size.
+- Click **▶ Play preview** / **⏸ Pause preview** to watch the video in the Blur tab before exporting; the slider and 6-decimal timestamp follow playback, and the preview pauses when exporting starts.
+- Click **+ Add more timing** to add another independent time range, set its start/end and drag its own box; each area is blurred only during its exact time span in the output (a timing applies to any frame that overlaps its window, down to millisecond precision).
 - Click **Start blur & save** — progress is shown in the UI, an English **Blur Completed Successfully** dialog appears when finished, and the blurred copy is saved next to the original (e.g. `video-blurred.mp4` or `video-blurred.mkv`). The original video is left unchanged.
 - Post-processing is software-based (GTK3 + GStreamer), so it works on both X11 and Wayland.
 
@@ -245,7 +247,8 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 | Toolkit | C++ / GTK3 | GNOME Shell | Qt | Qt |
 | Resource use | Light | Light | Heavier | Light |
 | Region selection | Yes | Yes | Via scene setup | Yes |
-| Video blur editor (time + area) | Yes, unlimited, X11 + Wayland | No | Via scene setup | No |
+| Video blur editor (time + area, ms/µs precision, Play/Pause preview) | Yes, unlimited, X11 + Wayland | No | Via scene setup | No |
+| Live blur while recording (on/off switch, multiple exact areas) | Yes, X11 + Wayland | No | Via scene setup | No |
 | Pause / Resume | Yes | No | Yes | Yes |
 | Mic + system audio | Yes | Limited | Yes | Yes |
 | Webcam overlay | Yes, 8 shapes | No | Yes | No |

@@ -5,8 +5,10 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "portal.h"
 #include "click_sound.h"
+#include "blur_rule.h"
 
 namespace wr {
 
@@ -30,6 +32,8 @@ struct RecordOptions {
   bool click_sound = false;    // add synthesized mouse-click sounds
   int border_style = -1;       // -1 = no border
   bool track_cursor = false;   // Wayland: request cursor metadata for smart zoom
+  bool live_blur = false;      // blur selected screen areas in every frame while recording
+  std::vector<BlurRule> live_blur_rules;  // normalized to the recorded screen area
 };
 
 enum class RecState { Idle, Recording, Paused, Stopping };

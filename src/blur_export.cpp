@@ -227,7 +227,7 @@ void BlurExporter::link_audio(GstPad* pad) {
   if (mp) gst_object_unref(mp);
 }
 
-void BlurExporter::blur_draw_cb(GstElement*, cairo_t* cr, guint64 timestamp, guint64,
+void BlurExporter::blur_draw_cb(GstElement*, cairo_t* cr, guint64 timestamp, guint64 duration,
                                 gpointer self) {
   auto* b = static_cast<BlurExporter*>(self);
   if (!b || !cr || b->rules_.empty() || timestamp == GST_CLOCK_TIME_NONE) return;
@@ -237,8 +237,11 @@ void BlurExporter::blur_draw_cb(GstElement*, cairo_t* cr, guint64 timestamp, gui
   const int H = cairo_image_surface_get_height(surface);
   if (W <= 0 || H <= 0) return;
   const double t = double(timestamp) / double(GST_SECOND);
+  const double fdur = (duration != GST_CLOCK_TIME_NONE && duration > 0)
+                          ? double(duration) / double(GST_SECOND)
+                          : 0.0;
   for (const BlurRule& r : b->rules_) {
-    if (!r.active_at(t)) continue;
+    if (!r.active_at(t, fdur)) continue;
     const int x = int(std::lround(r.x * W));
     const int y = int(std::lround(r.y * H));
     const int w = int(std::lround(r.w * W));

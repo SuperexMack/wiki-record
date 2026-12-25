@@ -289,6 +289,56 @@ GtkWidget* MainWindow::build_record_page() {
   }), this);
   gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
 
+  GtkWidget* bcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  add_class(bcard, "card");
+  gtk_box_pack_start(GTK_BOX(bcard), css_label("PRIVACY BLUR (LIVE DURING RECORDING)", "section"),
+                     FALSE, FALSE, 0);
+  GtkWidget* brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  GtkWidget* bswitch_lbl = gtk_label_new("Blur selected areas while recording");
+  gtk_label_set_xalign(GTK_LABEL(bswitch_lbl), 0.0f);
+  live_blur_switch_ = gtk_switch_new();
+  gtk_widget_set_valign(live_blur_switch_, GTK_ALIGN_CENTER);
+  gtk_switch_set_active(GTK_SWITCH(live_blur_switch_), cfg_.live_blur);
+  gtk_box_pack_start(GTK_BOX(brow), bswitch_lbl, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(brow), live_blur_switch_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(bcard), brow, FALSE, FALSE, 0);
+  live_blur_note_ = css_label("", "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(live_blur_note_), TRUE);
+  gtk_box_pack_start(GTK_BOX(bcard), live_blur_note_, FALSE, FALSE, 0);
+  live_blur_list_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+  gtk_box_pack_start(GTK_BOX(bcard), live_blur_list_, FALSE, FALSE, 0);
+  GtkWidget* bbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  live_blur_add_btn_ = gtk_button_new_with_label("Add blur area…");
+  gtk_widget_set_tooltip_text(
+      live_blur_add_btn_,
+      "Drag a rectangle on screen to choose an exact width × height area; "
+      "it stays blurred for the whole recording");
+  live_blur_clear_btn_ = gtk_button_new_with_label("Clear all");
+  gtk_box_pack_start(GTK_BOX(bbtns), live_blur_add_btn_, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(bbtns), live_blur_clear_btn_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(bcard), bbtns, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(page), bcard, FALSE, FALSE, 0);
+
+  g_signal_connect(live_blur_switch_, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    if (self->recorder_.state() != RecState::Idle) return;
+    self->cfg_.live_blur = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+    self->refresh_live_blur_ui();
+    self->refresh_ui();
+  }), this);
+  ON_CLICK(live_blur_add_btn_, self->add_live_blur_area());
+  ON_CLICK(live_blur_clear_btn_, {
+    if (self->recorder_.state() != RecState::Idle) return;
+    if (self->cfg_.live_blur_areas.empty()) return;
+    self->cfg_.live_blur_areas.clear();
+    self->cfg_.save();
+    self->refresh_live_blur_ui();
+    self->refresh_ui();
+    self->set_status("Cleared all live blur areas");
+  });
+  refresh_live_blur_ui();
+
   GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   add_class(acard, "card");
   gtk_box_pack_start(GTK_BOX(acard), css_label("AUDIO", "section"), FALSE, FALSE, 0);
@@ -842,6 +892,107 @@ void MainWindow::update_region_label() {
   g_free(t);
 }
 
+void MainWindow::update_live_blur_controls() {
+  if (!live_blur_switch_) return;
+  const bool idle = recorder_.state() == RecState::Idle;
+  const bool can = idle && !zoom_export_.busy() && !blur_editor_.busy();
+  gtk_widget_set_sensitive(live_blur_switch_, can);
+  gtk_widget_set_sensitive(live_blur_add_btn_, can);
+  gtk_widget_set_sensitive(live_blur_clear_btn_, can && !cfg_.live_blur_areas.empty());
+  for (GtkWidget* b : live_blur_remove_btns_)
+    if (b) gtk_widget_set_sensitive(b, can);
+  gtk_widget_set_tooltip_text(
+      live_blur_add_btn_,
+      can ? "Drag a rectangle on screen to choose an exact width × height area; "
+            "it stays blurred for the whole recording"
+          : "Finish the current recording/processing before editing live blur areas");
+}
+
+void MainWindow::refresh_live_blur_ui() {
+  if (!live_blur_list_ || !live_blur_note_) return;
+  GList* children = gtk_container_get_children(GTK_CONTAINER(live_blur_list_));
+  for (GList* it = children; it; it = it->next) gtk_widget_destroy(GTK_WIDGET(it->data));
+  g_list_free(children);
+  live_blur_remove_btns_.clear();
+
+  if (cfg_.live_blur_areas.empty()) {
+    GtkWidget* l = css_label("No live blur areas yet. Click “Add blur area…” and drag a box.",
+                             "muted");
+    gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+    gtk_box_pack_start(GTK_BOX(live_blur_list_), l, FALSE, FALSE, 2);
+  } else {
+    for (size_t i = 0; i < cfg_.live_blur_areas.size(); ++i) {
+      const LiveBlurArea& a = cfg_.live_blur_areas[i];
+      GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+      gchar* txt = g_strdup_printf("#%zu   %d × %d px   at (%d, %d)", i + 1, a.w, a.h, a.x, a.y);
+      GtkWidget* lbl = gtk_label_new(txt);
+      g_free(txt);
+      gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+      gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+      gtk_widget_set_hexpand(lbl, TRUE);
+      gtk_widget_set_tooltip_text(
+          lbl, "Exact pixel width × height and screen position. Blurred for the entire recording.");
+      GtkWidget* rm = gtk_button_new_with_label("Remove");
+      g_object_set_data(G_OBJECT(rm), "index", GINT_TO_POINTER(int(i)));
+      g_signal_connect(rm, "clicked", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
+        auto* self = static_cast<MainWindow*>(d);
+        if (self->recorder_.state() != RecState::Idle) return;
+        const int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "index"));
+        if (idx < 0 || idx >= int(self->cfg_.live_blur_areas.size())) return;
+        self->cfg_.live_blur_areas.erase(self->cfg_.live_blur_areas.begin() + idx);
+        self->cfg_.save();
+        self->refresh_live_blur_ui();
+        self->refresh_ui();
+        self->set_status("Removed live blur area");
+      }), this);
+      live_blur_remove_btns_.push_back(rm);
+      gtk_box_pack_start(GTK_BOX(row), lbl, TRUE, TRUE, 0);
+      gtk_box_pack_end(GTK_BOX(row), rm, FALSE, FALSE, 0);
+      gtk_box_pack_start(GTK_BOX(live_blur_list_), row, FALSE, FALSE, 0);
+    }
+  }
+  gchar* note = nullptr;
+  if (!cfg_.live_blur)
+    note = g_strdup("Off — no blur will be applied while recording.");
+  else if (cfg_.live_blur_areas.empty())
+    note = g_strdup("On — add at least one area to blur, or switch off.");
+  else
+    note = g_strdup_printf(
+        "On — %zu area(s) will be blurred for the entire recording at their exact selected "
+        "width and height. Switch off to record with no blur.",
+        cfg_.live_blur_areas.size());
+  gtk_label_set_text(GTK_LABEL(live_blur_note_), note);
+  g_free(note);
+  gtk_widget_show_all(live_blur_list_);
+  update_live_blur_controls();
+}
+
+void MainWindow::add_live_blur_area() {
+  if (recorder_.state() != RecState::Idle || zoom_export_.busy() || blur_editor_.busy()) return;
+  const int mon = selected_monitor();
+  gtk_widget_hide(win_);
+  RegionSelector::run(mon, "Live blur area (blurred while recording)", "Add blur area", Rect{},
+                      [this](bool ok, Rect r) {
+    gtk_widget_show(win_);
+    if (!ok || !r.valid()) {
+      refresh_live_blur_ui();
+      return;
+    }
+    cfg_.live_blur_areas.push_back(LiveBlurArea{r.x, r.y, r.w, r.h});
+    if (!cfg_.live_blur && live_blur_switch_) {
+      gtk_switch_set_active(GTK_SWITCH(live_blur_switch_), TRUE);
+    } else {
+      cfg_.save();
+      refresh_live_blur_ui();
+    }
+    refresh_ui();
+    gchar* msg = g_strdup_printf("Live blur area added: %d × %d px at (%d, %d)", r.w, r.h,
+                                 r.x, r.y);
+    set_status(msg);
+    g_free(msg);
+  });
+}
+
 void MainWindow::choose_region(bool for_screenshot) {
   if (recorder_.state() != RecState::Idle && !for_screenshot) return;
   int mon = selected_monitor();
@@ -971,6 +1122,7 @@ void MainWindow::refresh_ui() {
                              cfg_.format == "mp4" ? "MP4" : "MKV", extras.c_str());
   gtk_label_set_text(GTK_LABEL(hint_), h);
   g_free(h);
+  update_live_blur_controls();
 }
 
 bool MainWindow::tick() {
@@ -1058,6 +1210,25 @@ void MainWindow::start_recording() {
     o.area = to_capture(region_, rsf);
     logical_area = region_;
   }
+  o.live_blur_rules.clear();
+  if (cfg_.live_blur && logical_area.valid()) {
+    for (const LiveBlurArea& a : cfg_.live_blur_areas) {
+      const int x0 = std::max(a.x, logical_area.x);
+      const int y0 = std::max(a.y, logical_area.y);
+      const int x1 = std::min(a.x + a.w, logical_area.x + logical_area.w);
+      const int y1 = std::min(a.y + a.h, logical_area.y + logical_area.h);
+      if (x1 <= x0 || y1 <= y0) continue;  // outside the recorded screen/region
+      BlurRule r;
+      r.x = double(x0 - logical_area.x) / double(logical_area.w);
+      r.y = double(y0 - logical_area.y) / double(logical_area.h);
+      r.w = double(x1 - x0) / double(logical_area.w);
+      r.h = double(y1 - y0) / double(logical_area.h);
+      r.start = 0.0;
+      r.end = 1e9;
+      o.live_blur_rules.push_back(r);
+    }
+  }
+  o.live_blur = cfg_.live_blur && !o.live_blur_rules.empty();
   o.mic = cfg_.mic && audio_ok_;
   o.mic_device = cfg_.mic_device;
   o.system_audio = cfg_.system_audio && audio_ok_;
