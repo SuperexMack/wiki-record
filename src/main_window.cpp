@@ -211,6 +211,11 @@ void MainWindow::build_ui() {
     return monitors_.empty() ? Rect{} : monitors_[selected_monitor()];
   };
   gtk_stack_add_titled(GTK_STACK(stack_), camera_.build_page(), "camera", "Camera");
+  blur_editor_.on_changed = [this]() { refresh_ui(); refresh_library(); };
+  gtk_stack_add_titled(GTK_STACK(stack_),
+                       blur_editor_.build_page([this]() { return cfg_.output_dir; },
+                                               [this]() { return cfg_.quality; }),
+                       "blur", "Blur");
   gtk_stack_add_titled(GTK_STACK(stack_), border_.build_page(), "design", "Design");
   gtk_stack_add_titled(GTK_STACK(stack_), build_library_page(), "library", "Recent");
   gtk_stack_add_titled(GTK_STACK(stack_), build_settings_page(), "settings", "Settings");
@@ -231,7 +236,8 @@ void MainWindow::build_ui() {
   g_signal_connect(win_, "delete-event", G_CALLBACK(+[](GtkWidget* w, GdkEvent*, gpointer d) -> gboolean {
     auto* self = static_cast<MainWindow*>(d);
     bool tray = self->tray_ && self->tray_->available();
-    bool busy = self->recorder_.state() != RecState::Idle || self->zoom_export_.busy();
+    bool busy = self->recorder_.state() != RecState::Idle || self->zoom_export_.busy() ||
+                self->blur_editor_.busy();
     if (tray && (busy || self->cfg_.minimize_to_tray)) { gtk_widget_hide(w); return TRUE; }
     if (busy) { gtk_window_iconify(GTK_WINDOW(w)); return TRUE; }
     self->quit_app();
@@ -343,7 +349,10 @@ GtkWidget* MainWindow::build_record_page() {
   hint_ = css_label("", "muted");
   gtk_label_set_ellipsize(GTK_LABEL(hint_), PANGO_ELLIPSIZE_MIDDLE);
   gtk_box_pack_end(GTK_BOX(page), hint_, FALSE, FALSE, 0);
-  return page;
+  GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_container_add(GTK_CONTAINER(sc), page);
+  return sc;
 }
 
 GtkWidget* MainWindow::build_library_page() {
@@ -926,7 +935,7 @@ void MainWindow::refresh_ui() {
   RecState s = recorder_.state();
   bool idle = s == RecState::Idle;
   bool zooming = zoom_export_.busy();
-  gtk_widget_set_sensitive(start_btn_, idle && !zooming);
+  gtk_widget_set_sensitive(start_btn_, idle && !zooming && !blur_editor_.busy());
   gtk_widget_set_sensitive(pause_btn_, s == RecState::Recording || s == RecState::Paused);
   gtk_widget_set_sensitive(stop_btn_, s == RecState::Recording || s == RecState::Paused);
   gtk_widget_set_sensitive(display_combo_, idle && !session_is_wayland());
@@ -969,6 +978,7 @@ bool MainWindow::tick() {
   gchar* s = g_strdup_printf("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
   gtk_label_set_text(GTK_LABEL(timer_), s);
   g_free(s);
+  blur_editor_.tick();
   if (zoom_export_.busy() && recorder_.state() == RecState::Idle) {
     double p = zoom_export_.progress();
     if (p >= 0) {
@@ -1031,7 +1041,7 @@ bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
 }
 
 void MainWindow::start_recording() {
-  if (recorder_.state() != RecState::Idle || zoom_export_.busy()) return;
+  if (recorder_.state() != RecState::Idle || zoom_export_.busy() || blur_editor_.busy()) return;
   RecordOptions o;
   o.fps = cfg_.fps;
   o.quality = cfg_.quality;
@@ -1093,7 +1103,10 @@ void MainWindow::start_recording() {
 
 void MainWindow::quit_app() {
   bool recording = recorder_.state() != RecState::Idle;
-  if (!recording && !zoom_export_.busy()) { g_application_quit(G_APPLICATION(app_)); return; }
+  if (!recording && !zoom_export_.busy() && !blur_editor_.busy()) {
+    g_application_quit(G_APPLICATION(app_));
+    return;
+  }
   quit_after_ = true;
   if (recording) recorder_.stop();
 }

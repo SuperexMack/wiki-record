@@ -52,6 +52,14 @@
 - MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality.
 - Optional mouse cursor, recording timer and status indicator.
 
+### Video Blur
+
+- Open the **Blur** tab and choose any recorded video (opens your recordings folder; browse anywhere).
+- Set the start and end time in hours, minutes and seconds, scrub the preview, then drag a box over the video to add a blur area of that exact size.
+- Click **+ Add more timing** to add another independent time range, set its start/end and drag its own box; each area is blurred only during its exact time span in the output.
+- Click **Start blur & save** — progress is shown in the UI, an English **Blur Completed Successfully** dialog appears when finished, and the blurred copy is saved next to the original (e.g. `video-blurred.mp4` or `video-blurred.mkv`). The original video is left unchanged.
+- Post-processing is software-based (GTK3 + GStreamer), so it works on both X11 and Wayland.
+
 ### Border Styles & Padding
 
 Make your recordings look polished without opening a video editor.
@@ -237,6 +245,7 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 | Toolkit | C++ / GTK3 | GNOME Shell | Qt | Qt |
 | Resource use | Light | Light | Heavier | Light |
 | Region selection | Yes | Yes | Via scene setup | Yes |
+| Video blur editor (time + area) | Yes, unlimited, X11 + Wayland | No | Via scene setup | No |
 | Pause / Resume | Yes | No | Yes | Yes |
 | Mic + system audio | Yes | Limited | Yes | Yes |
 | Webcam overlay | Yes, 8 shapes | No | Yes | No |

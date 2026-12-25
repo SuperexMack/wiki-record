@@ -12,6 +12,7 @@
 #include "zoom_export.h"
 #include "camera.h"
 #include "border.h"
+#include "blur_editor.h"
 #include <memory>
 
 namespace wr {
@@ -107,6 +108,7 @@ class MainWindow {
   Shortcuts shortcuts_;
   CameraOverlay camera_;
   BorderDesigner border_;
+  BlurEditor blur_editor_;
   double content_scale_ = 1.0; 
   bool quit_after_ = false;
   bool click_backend_ok_ = true;

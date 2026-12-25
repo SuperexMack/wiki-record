@@ -34,6 +34,9 @@ add_executable(wiki-record
   src/click_sound.cpp
   src/camera.cpp
   src/border.cpp
+  src/privacy_blur.cpp
+  src/blur_export.cpp
+  src/blur_editor.cpp
 )
 
 target_include_directories(wiki-record PRIVATE
