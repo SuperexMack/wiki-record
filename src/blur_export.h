@@ -1,7 +1,9 @@
 #pragma once
 #include <cairo.h>
 #include <gst/gst.h>
+#include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "blur_rule.h"
@@ -12,7 +14,8 @@ namespace wr {
 // regions and re-encoding video (H.264) while preserving audio when present.
 class BlurExporter {
  public:
-  using Done = std::function<void(bool ok, const std::string& output, const std::string& err)>;
+  using Done = std::function<void(bool ok, const std::string& output, const std::string& err,
+                                 const std::vector<uint64_t>& frames_blurred)>;
 
   BlurExporter() = default;
   ~BlurExporter();
@@ -42,6 +45,8 @@ class BlurExporter {
   bool video_linked_ = false;
   bool audio_linked_ = false;
   std::vector<BlurRule> rules_;
+  mutable std::mutex counts_mu_;
+  std::vector<uint64_t> frames_blurred_;
   Done done_;
   std::string out_, part_;
 };

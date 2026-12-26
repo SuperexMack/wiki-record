@@ -58,6 +58,7 @@ bool BlurExporter::start(const std::string& input, const std::string& output, bo
     }
   }
   rules_ = rules;
+  frames_blurred_.assign(rules_.size(), 0);
   out_ = output;
   part_ = output + ".part";
   g_remove(part_.c_str());
@@ -240,13 +241,17 @@ void BlurExporter::blur_draw_cb(GstElement*, cairo_t* cr, guint64 timestamp, gui
   const double fdur = (duration != GST_CLOCK_TIME_NONE && duration > 0)
                           ? double(duration) / double(GST_SECOND)
                           : 0.0;
-  for (const BlurRule& r : b->rules_) {
+  for (size_t i = 0; i < b->rules_.size(); ++i) {
+    const BlurRule& r = b->rules_[i];
     if (!r.active_at(t, fdur)) continue;
     const int x = int(std::lround(r.x * W));
     const int y = int(std::lround(r.y * H));
     const int w = int(std::lround(r.w * W));
     const int h = int(std::lround(r.h * H));
-    if (w >= 2 && h >= 2) blur_surface_region(surface, x, y, w, h, 0);
+    if (w >= 2 && h >= 2 && blur_surface_region(surface, x, y, w, h, 0)) {
+      std::lock_guard<std::mutex> lk(b->counts_mu_);
+      if (i < b->frames_blurred_.size()) ++b->frames_blurred_[i];
+    }
   }
 }
 
@@ -268,6 +273,11 @@ void BlurExporter::teardown() {
 
 void BlurExporter::finish(bool ok, const std::string& err) {
   if (!pipeline_) return;
+  std::vector<uint64_t> counts;
+  {
+    std::lock_guard<std::mutex> lk(counts_mu_);
+    counts = frames_blurred_;
+  }
   teardown();
   Done cb = std::move(done_);
   done_ = nullptr;
@@ -277,7 +287,7 @@ void BlurExporter::finish(bool ok, const std::string& err) {
     e = "Could not write the blurred video file";
   }
   if (!ok) g_remove(part_.c_str());
-  if (cb) cb(ok, out_, e);
+  if (cb) cb(ok, out_, e, counts);
 }
 
 }  // namespace wr

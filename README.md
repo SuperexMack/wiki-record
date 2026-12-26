@@ -55,11 +55,15 @@
 
 ### Video Blur
 
-- Open the **Blur** tab and choose any recorded video (opens your recordings folder; browse anywhere).
-- Set the start and end time in `H : M : S . ms µs` — supports **milliseconds and microseconds** (e.g. a 1–2 ms blur window), scrub the preview, then drag a box over the video to add a blur area of that exact size.
-- Click **▶ Play preview** / **⏸ Pause preview** to watch the video in the Blur tab before exporting; the slider and 6-decimal timestamp follow playback, and the preview pauses when exporting starts.
-- Click **+ Add more timing** to add another independent time range, set its start/end and drag its own box; each area is blurred only during its exact time span in the output (a timing applies to any frame that overlaps its window, down to millisecond precision).
-- Click **Start blur & save** — progress is shown in the UI, an English **Blur Completed Successfully** dialog appears when finished, and the blurred copy is saved next to the original (e.g. `video-blurred.mp4` or `video-blurred.mkv`). The original video is left unchanged.
+- Open the **Blur** tab and choose any recorded video — or click **Blur** next to a recording in the **Recent** tab to jump straight in. The original file is never changed.
+- The editor is split into clear steps: **1 Choose video → 2 Check & mark → 3 Blur times & boxes → 4 Save**.
+- **Live blur preview:** the preview shows the actual blur effect on the video exactly as it will be saved, with a matching outline and a **Blur ON at this moment** indicator. Scrub with the slider or the timeline; saved blur ranges appear as colored bars: green (ready), amber (box missing) or red (check time).
+- **Pick timing directly on the timeline:** drag the two large circles under the video — **S** (start) and **E** (end). A colored line joins them so the selected range is obvious, and the times are shown right below. Click **Put** to save that range; the circles disappear and the new blur time is ready for a box. Use **+ Add another blur time** for the next range (the button becomes **Cancel new time** while picking).
+- **Drag the blur box for that time:** with the time selected, drag a box directly on the video preview to choose exactly which area to hide. You can drag the box **before or after** clicking **Put** — it is saved with that blur time and blurred only during that time's **Start → End** range, not for the whole video. Each blur time keeps its own box, so you can reuse different moments or areas. Use **Clear box** / **Remove** to edit it.
+- **Edit any saved time again:** click a saved time in the list, its colored bar on the timeline, or **Edit time** to bring back its S / E circles. Drag them and click **Put** to apply the change; drag a new box on the preview to change that time's area. Each row shows a clear badge: **✓ Blur box … px — ready**, **⚠ No blur box — drag one on the preview**, or **⚠ Check start / end time**.
+- For rare millisecond / microsecond fine-tuning, open **Exact start / end time (optional — for ms / µs fine-tuning)** and type seconds (`3.5`) or `H:MM:SS.mmm`; invalid values are highlighted and **Save** waits until you click **Put** to apply changed circles.
+- Click **▶ Play preview** / **⏸ Pause preview** to watch with the blur applied; the preview pauses when saving starts.
+- Click **Save blurred copy** — progress is shown, and the **Blur Saved Successfully** dialog lists how many frames each blur range actually blurred. If any range blurred **0 frames**, a warning dialog highlights it so nothing is silently missed. Use **▶ Play video** or **Open folder** right from the dialog. The blurred copy is saved next to the original (e.g. `video-blurred.mp4` or `video-blurred.mkv`).
 - Post-processing is software-based (GTK3 + GStreamer), so it works on both X11 and Wayland.
 
 ### Border Styles & Padding
@@ -247,7 +251,7 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 | Toolkit | C++ / GTK3 | GNOME Shell | Qt | Qt |
 | Resource use | Light | Light | Heavier | Light |
 | Region selection | Yes | Yes | Via scene setup | Yes |
-| Video blur editor (time + area, ms/µs precision, Play/Pause preview) | Yes, unlimited, X11 + Wayland | No | Via scene setup | No |
+| Video blur editor (live blur preview, timeline, playhead timings, ms/µs time fields, Play/Pause preview) | Yes, unlimited, X11 + Wayland | No | Via scene setup | No |
 | Live blur while recording (on/off switch, multiple exact areas) | Yes, X11 + Wayland | No | Via scene setup | No |
 | Pause / Resume | Yes | No | Yes | Yes |
 | Mic + system audio | Yes | Limited | Yes | Yes |

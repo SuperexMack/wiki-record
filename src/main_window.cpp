@@ -46,7 +46,12 @@ headerbar.wr .title { color: #e6e6e8; font-weight: 600; }
 .wr .dot.rec { color: #e5484d; }
 .wr .dot.paused { color: #f5a524; }
 .wr .error { color: #ff6b70; }
+.wr .ok { color: #44b978; }
+.wr .warn { color: #f5a524; }
+.wr .timing-row { padding: 5px 6px; border-radius: 8px; }
+.wr .active-row { background: #1b1e2a; border: 1px solid #2c3354; }
 .wr button { background: #1d1e22; color: #e6e6e8; border: 1px solid #2a2c32; border-radius: 8px; box-shadow: none; text-shadow: none; padding: 8px 14px; background-image: none; }
+.wr button.small { padding: 4px 10px; font-size: 12px; }
 .wr button:hover { background: #25262b; }
 .wr button:disabled { color: #55575e; background: #15161a; border-color: #1f2024; }
 .wr button.primary { background: #5e6ad2; border-color: #5e6ad2; color: #fff; font-weight: 600; }
@@ -59,6 +64,7 @@ headerbar.wr .title { color: #e6e6e8; font-weight: 600; }
 .wr row { border-radius: 8px; padding: 8px 10px; }
 .wr row:hover { background: #1a1b1f; }
 .wr entry { background: #15161a; border: 1px solid #2a2c32; color: #e6e6e8; border-radius: 8px; }
+.wr entry.error { border-color: #e5484d; color: #ff8a8e; }
 .wr scrolledwindow, .wr viewport { background: transparent; }
 .wr switch { background: #2a2c32; border: 1px solid #33353b; border-radius: 12px; color: transparent; }
 .wr switch:checked { background: #5e6ad2; border-color: #5e6ad2; }
@@ -1315,13 +1321,37 @@ void MainWindow::refresh_library() {
   }
   for (auto& it : items) {
     GtkWidget* row = gtk_list_box_row_new();
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_hexpand(texts, TRUE);
     GDateTime* dt = g_date_time_new_from_unix_local(it.mtime);
     gchar* when = g_date_time_format(dt, "%d %b %Y, %H:%M");
     gchar* meta = g_strdup_printf("%s · %s", when, human_size(it.size).c_str());
-    gtk_box_pack_start(GTK_BOX(box), css_label(it.name.c_str(), ""), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(box), css_label(meta, "muted"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(texts), css_label(it.name.c_str(), ""), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(texts), css_label(meta, "muted"), FALSE, FALSE, 0);
     g_free(meta); g_free(when); g_date_time_unref(dt);
+    gtk_box_pack_start(GTK_BOX(box), texts, TRUE, TRUE, 0);
+
+    const bool is_video = g_str_has_suffix(it.name.c_str(), ".mp4") ||
+                          g_str_has_suffix(it.name.c_str(), ".mkv");
+    if (is_video) {
+      GtkWidget* blur_btn = gtk_button_new_with_label("Blur");
+      add_class(blur_btn, "small");
+      gtk_widget_set_valign(blur_btn, GTK_ALIGN_CENTER);
+      gtk_widget_set_tooltip_text(
+          blur_btn, "Open in the Blur tab to hide private parts and save a blurred copy");
+      gtk_widget_set_sensitive(blur_btn, !blur_editor_.busy());
+      g_object_set_data_full(G_OBJECT(blur_btn), "path", g_strdup(it.path.c_str()), g_free);
+      g_signal_connect(blur_btn, "clicked", G_CALLBACK(+[](GtkWidget* w, gpointer d) {
+        auto* self = static_cast<MainWindow*>(d);
+        const char* p = static_cast<const char*>(g_object_get_data(G_OBJECT(w), "path"));
+        if (!p || self->blur_editor_.busy()) return;
+        gtk_stack_set_visible_child_name(GTK_STACK(self->stack_), "blur");
+        self->blur_editor_.open_video(p);
+      }), this);
+      gtk_box_pack_end(GTK_BOX(box), blur_btn, FALSE, FALSE, 0);
+    }
+
     gtk_container_add(GTK_CONTAINER(row), box);
     g_object_set_data_full(G_OBJECT(row), "path", g_strdup(it.path.c_str()), g_free);
     gtk_container_add(GTK_CONTAINER(library_list_), row);

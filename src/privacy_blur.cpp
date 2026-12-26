@@ -59,22 +59,22 @@ void box_blur_rgb(std::vector<uint8_t>& img, int w, int h, int r) {
 
 }  // namespace
 
-void blur_surface_region(cairo_surface_t* surface, int x, int y, int w, int h, int radius) {
-  if (!surface) return;
-  if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) return;
+bool blur_surface_region(cairo_surface_t* surface, int x, int y, int w, int h, int radius) {
+  if (!surface) return false;
+  if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) return false;
   const cairo_format_t fmt = cairo_image_surface_get_format(surface);
-  if (fmt != CAIRO_FORMAT_ARGB32 && fmt != CAIRO_FORMAT_RGB24) return;
+  if (fmt != CAIRO_FORMAT_ARGB32 && fmt != CAIRO_FORMAT_RGB24) return false;
 
   const int W = cairo_image_surface_get_width(surface);
   const int H = cairo_image_surface_get_height(surface);
   const int stride = cairo_image_surface_get_stride(surface);
-  if (W <= 0 || H <= 0 || stride < W * 4) return;
+  if (W <= 0 || H <= 0 || stride < W * 4) return false;
 
   // Clip to the surface.
   int x0 = std::max(0, x), y0 = std::max(0, y);
   int x1 = std::min(W, x + w), y1 = std::min(H, y + h);
   const int rw = x1 - x0, rh = y1 - y0;
-  if (rw < 2 || rh < 2) return;
+  if (rw < 2 || rh < 2) return false;
 
   if (radius <= 0) radius = std::clamp(std::min(W, H) / 40, 8, 28);
   radius = std::clamp(radius, 1, std::max(1, std::min(rw, rh)));
@@ -86,11 +86,11 @@ void blur_surface_region(cairo_surface_t* surface, int x, int y, int w, int h, i
   if (d < 2) d = 2;
   const int dw = (rw + d - 1) / d;
   const int dh = (rh + d - 1) / d;
-  if (dw <= 0 || dh <= 0) return;
+  if (dw <= 0 || dh <= 0) return false;
 
   cairo_surface_flush(surface);
   uint8_t* data = cairo_image_surface_get_data(surface);
-  if (!data) return;
+  if (!data) return false;
 
   std::vector<uint8_t> small(static_cast<size_t>(dw) * dh * 4, 0);
   for (int sy = 0; sy < dh; ++sy) {
@@ -150,6 +150,7 @@ void blur_surface_region(cairo_surface_t* surface, int x, int y, int w, int h, i
     }
   }
   cairo_surface_mark_dirty_rectangle(surface, x0, y0, rw, rh);
+  return true;
 }
 
 }  // namespace wr
