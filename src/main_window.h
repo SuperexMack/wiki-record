@@ -52,7 +52,7 @@ class MainWindow {
   void show_click_permission_error(const std::string& detail);
   void show_remove_click_permission_error(const std::string& detail);
   void choose_region(bool for_screenshot);
-  void screenshot(const Rect& logical_area);
+  void screenshot(const Rect& logical_area, const std::string& prefetched_full = {});
   bool begin_zoom(const std::string& path, const ZoomLog& log);
   Rect to_capture(const Rect& logical, int scale) const;
   int selected_monitor() const;
@@ -109,6 +109,7 @@ class MainWindow {
   BorderDesigner border_;
   double content_scale_ = 1.0; 
   bool quit_after_ = false;
+  bool region_pending_ = false;
   bool click_backend_ok_ = true;
   int click_check_tries_ = 0;
 };
