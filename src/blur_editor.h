@@ -153,6 +153,7 @@ class BlurEditor {
   int frame_w_ = 0, frame_h_ = 0;
   bool have_frame_ = false;
   std::atomic<bool> redraw_queued_{false};
+  std::atomic<guint> redraw_idle_id_{0};
   std::atomic<gint64> frame_pts_ns_{-1};
 
   bool dragging_ = false;

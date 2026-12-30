@@ -56,7 +56,6 @@ class MainWindow {
   void add_live_blur_area();
   void refresh_live_blur_ui();
   void update_live_blur_controls();
-  void screenshot(const Rect& logical_area);
   void screenshot(const Rect& logical_area, const std::string& prefetched_full = {});
   bool begin_zoom(const std::string& path, const ZoomLog& log);
   Rect to_capture(const Rect& logical, int scale) const;

@@ -217,7 +217,13 @@ void MainWindow::build_ui() {
     return monitors_.empty() ? Rect{} : monitors_[selected_monitor()];
   };
   gtk_stack_add_titled(GTK_STACK(stack_), camera_.build_page(), "camera", "Camera");
-  blur_editor_.on_changed = [this]() { refresh_ui(); refresh_library(); };
+  blur_editor_.on_changed = [this]() {
+    refresh_ui();
+    refresh_library();
+    if (quit_after_ && recorder_.state() == RecState::Idle && !zoom_export_.busy() &&
+        !blur_editor_.busy())
+      g_application_quit(G_APPLICATION(app_));
+  };
   gtk_stack_add_titled(GTK_STACK(stack_),
                        blur_editor_.build_page([this]() { return cfg_.output_dir; },
                                                [this]() { return cfg_.quality; }),
@@ -974,11 +980,15 @@ void MainWindow::refresh_live_blur_ui() {
 }
 
 void MainWindow::add_live_blur_area() {
+  if (region_pending_) return;
   if (recorder_.state() != RecState::Idle || zoom_export_.busy() || blur_editor_.busy()) return;
+  region_pending_ = true;
   const int mon = selected_monitor();
   gtk_widget_hide(win_);
   RegionSelector::run(mon, "Live blur area (blurred while recording)", "Add blur area", Rect{},
-                      [this](bool ok, Rect r) {
+                      [this](bool ok, Rect r, const std::string& prefetched) {
+    region_pending_ = false;
+    if (!prefetched.empty()) g_remove(prefetched.c_str());
     gtk_widget_show(win_);
     if (!ok || !r.valid()) {
       refresh_live_blur_ui();

@@ -101,6 +101,9 @@ void BlurEditor::teardown_preview() {
   }
   {
     std::lock_guard<std::mutex> lk(frame_mu_);
+    redraw_queued_.store(false);
+    const guint redraw_idle = redraw_idle_id_.exchange(0);
+    if (redraw_idle) g_source_remove(redraw_idle);
     frame_.clear();
     frame_w_ = frame_h_ = 0;
     have_frame_ = false;
@@ -1073,6 +1076,7 @@ bool BlurEditor::load_video(const std::string& path, std::string& err) {
   GstElement* audio_sink = gst_element_factory_make("fakesink", nullptr);
   if (audio_sink) {
     g_object_set(audio_sink, "sync", FALSE, "async", FALSE, nullptr);
+    gst_object_ref_sink(audio_sink);
     g_object_set(playbin_, "audio-sink", audio_sink, nullptr);
     gst_object_unref(audio_sink);
   }
@@ -1106,6 +1110,7 @@ bool BlurEditor::load_video(const std::string& path, std::string& err) {
   cbs.new_sample = preview_new_sample;
   cbs.new_preroll = preview_new_preroll;
   gst_app_sink_set_callbacks(GST_APP_SINK(sink), &cbs, this, nullptr);
+  gst_object_ref_sink(bin);
   g_object_set(playbin_, "video-sink", bin, nullptr);
   gst_object_unref(bin);
 
@@ -1177,15 +1182,16 @@ void BlurEditor::process_sample(GstSample* sample) {
     frame_w_ = w;
     frame_h_ = h;
     have_frame_ = true;
+    gst_video_frame_unmap(&vf);
+    bool expected = false;
+    if (redraw_queued_.compare_exchange_strong(expected, true))
+      redraw_idle_id_.store(g_idle_add(redraw_idle_cb, this));
   }
-  gst_video_frame_unmap(&vf);
-
-  bool expected = false;
-  if (redraw_queued_.compare_exchange_strong(expected, true)) g_idle_add(redraw_idle_cb, this);
 }
 
 gboolean BlurEditor::redraw_idle_cb(gpointer self) {
   auto* ed = static_cast<BlurEditor*>(self);
+  ed->redraw_idle_id_.store(0);
   ed->redraw_queued_ = false;
   if (ed->playing_) {
     const gint64 pts = ed->frame_pts_ns_.load();
