@@ -1000,40 +1000,47 @@ void MainWindow::add_live_blur_area() {
 }
 
 void MainWindow::choose_region(bool for_screenshot) {
+  if (region_pending_) return;
   if (recorder_.state() != RecState::Idle && !for_screenshot) return;
+  region_pending_ = true;
   int mon = selected_monitor();
   gtk_widget_hide(win_);
   Rect initial = (region_.valid() && region_monitor_ == mon) ? region_ : Rect{};
   RegionSelector::run(mon, for_screenshot ? "Screenshot area" : "Recording area",
                       for_screenshot ? "Capture" : "Use this region", initial,
-                      [this, for_screenshot, mon](bool ok, Rect r) {
+                      [this, for_screenshot, mon](bool ok, Rect r, const std::string& prefetched) {
+    region_pending_ = false;
     if (!for_screenshot) {
+      if (!prefetched.empty()) g_remove(prefetched.c_str());
       if (ok) { region_ = r; region_monitor_ = mon; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(area_region_), TRUE); }
       update_region_label();
       gtk_widget_show(win_);
       refresh_ui();
     } else if (ok) {
       region_monitor_ = mon;
-      screenshot(r);
+      screenshot(r, prefetched);
     } else {
+      if (!prefetched.empty()) g_remove(prefetched.c_str());
       gtk_widget_show(win_);
     }
   });
 }
 
-void MainWindow::screenshot(const Rect& logical_area) {
+void MainWindow::screenshot(const Rect& logical_area, const std::string& prefetched_full) {
   int mon = selected_monitor();
   Rect area = logical_area, m = monitors_.empty() ? Rect{} : monitors_[mon];
   int sf = scales_.empty() ? 1 : scales_[mon];
   gtk_widget_hide(win_);
-  struct Job { MainWindow* self; Rect m, a; int sf; };
-  auto* job = new Job{this, m, area, sf};
-  g_timeout_add(350, [](gpointer d) -> gboolean {
+  struct Job { MainWindow* self; Rect m, a; int sf; std::string prefetched; };
+  auto* job = new Job{this, m, area, sf, prefetched_full};
+  // If the selector already captured the desktop for its fallback backdrop, use
+  // that image immediately; delaying again would just add latency.
+  g_timeout_add(prefetched_full.empty() ? 350 : 0, [](gpointer d) -> gboolean {
     auto* j = static_cast<Job*>(d);
     MainWindow* self = j->self;
     std::string path = self->next_output_path("png"), err;
     bool ok = take_screenshot(self->to_capture(j->m, j->sf), j->a.valid() ? self->to_capture(j->a, j->sf) : Rect{},
-                              self->cfg_.show_cursor, path, err);
+                              self->cfg_.show_cursor, path, err, j->prefetched);
     gtk_widget_show(self->win_);
     if (ok) {
       gchar* b = g_path_get_basename(path.c_str());

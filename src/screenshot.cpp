@@ -3,6 +3,7 @@
 #include <gst/gst.h>
 #include <glib/gstdio.h>
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include "portal.h"
 
@@ -45,9 +46,8 @@ static bool x11_shot(const Rect& r, bool cursor, const std::string& path, std::s
   return ok;
 }
 
-static bool portal_shot(const Rect& monitor, const Rect& area, const std::string& path, std::string& err) {
-  std::string tmp = portal_screenshot(err);
-  if (tmp.empty()) return false;
+static bool portal_shot_from_file(const std::string& tmp, const Rect& monitor, const Rect& area,
+                                  const std::string& path, std::string& err) {
   GError* e = nullptr;
   GdkPixbuf* full = gdk_pixbuf_new_from_file(tmp.c_str(), &e);
   if (!full) {
@@ -64,28 +64,45 @@ static bool portal_shot(const Rect& monitor, const Rect& area, const std::string
     minx = std::min(minx, g.x); miny = std::min(miny, g.y);
     maxx = std::max(maxx, g.x + g.width); maxy = std::max(maxy, g.y + g.height);
   }
-  double sc = double(gdk_pixbuf_get_width(full)) / std::max(1, maxx - minx);
+  int fw = gdk_pixbuf_get_width(full), fh = gdk_pixbuf_get_height(full);
+  double sx = double(fw) / std::max(1, maxx - minx);
+  double sy = double(fh) / std::max(1, maxy - miny);
   Rect r = area.valid() ? area : monitor;
-  int x = std::clamp(int((r.x - minx) * sc), 0, gdk_pixbuf_get_width(full) - 1);
-  int y = std::clamp(int((r.y - miny) * sc), 0, gdk_pixbuf_get_height(full) - 1);
-  int w = std::clamp(int(r.w * sc), 1, gdk_pixbuf_get_width(full) - x);
-  int h = std::clamp(int(r.h * sc), 1, gdk_pixbuf_get_height(full) - y);
+  int x = std::clamp(int(std::lround((r.x - minx) * sx)), 0, fw - 1);
+  int y = std::clamp(int(std::lround((r.y - miny) * sy)), 0, fh - 1);
+  int w = std::clamp(int(std::lround(r.w * sx)), 1, fw - x);
+  int h = std::clamp(int(std::lround(r.h * sy)), 1, fh - y);
   GdkPixbuf* sub = gdk_pixbuf_new_subpixbuf(full, x, y, w, h);
   bool ok = gdk_pixbuf_save(sub, path.c_str(), "png", &e, nullptr);
   if (!ok) { err = e ? e->message : "save failed"; g_clear_error(&e); }
   g_object_unref(sub);
   g_object_unref(full);
+  return ok;
+}
+
+static bool portal_shot(const Rect& monitor, const Rect& area, const std::string& path, std::string& err) {
+  std::string tmp = portal_screenshot(err);
+  if (tmp.empty()) return false;
+  bool ok = portal_shot_from_file(tmp, monitor, area, path, err);
   g_remove(tmp.c_str());
   return ok;
 }
 
 bool take_screenshot(const Rect& monitor, const Rect& area, bool show_cursor, const std::string& path,
-                     std::string& err) {
+                     std::string& err, const std::string& prefetched_full) {
   if (!gst_is_initialized()) gst_init(nullptr, nullptr);
   gchar* dir = g_path_get_dirname(path.c_str());
   g_mkdir_with_parents(dir, 0755);
   g_free(dir);
-  if (session_is_wayland()) return portal_shot(monitor, area, path, err);
+  if (session_is_wayland()) {
+    if (!prefetched_full.empty()) {
+      bool ok = portal_shot_from_file(prefetched_full, monitor, area, path, err);
+      g_remove(prefetched_full.c_str());
+      return ok;
+    }
+    return portal_shot(monitor, area, path, err);
+  }
+  if (!prefetched_full.empty()) g_remove(prefetched_full.c_str());
   Rect r = area.valid() ? area : monitor;
   if (!r.valid()) { err = "No display geometry available"; return false; }
   return x11_shot(r, show_cursor, path, err);
