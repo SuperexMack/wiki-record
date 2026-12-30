@@ -14,6 +14,9 @@ class RegionSelector {
   using Done = std::function<void(bool ok, Rect logical_rect)>;
   static void run(int monitor_index, const char* title, const char* confirm_label, Rect initial,
                   Done done);
+  // True when the selector needs a screenshot backdrop (pure Wayland without XWayland),
+  // so callers should wait briefly after hiding their window before calling run().
+  static bool needs_hide_delay();
 };
 
 }  // namespace wr

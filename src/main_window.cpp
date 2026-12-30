@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace wr {
@@ -834,25 +836,44 @@ void MainWindow::update_region_label() {
 }
 
 void MainWindow::choose_region(bool for_screenshot) {
+  if (region_pending_) return;
   if (recorder_.state() != RecState::Idle && !for_screenshot) return;
+  region_pending_ = true;
   int mon = selected_monitor();
   gtk_widget_hide(win_);
   Rect initial = (region_.valid() && region_monitor_ == mon) ? region_ : Rect{};
-  RegionSelector::run(mon, for_screenshot ? "Screenshot area" : "Recording area",
-                      for_screenshot ? "Capture" : "Use this region", initial,
-                      [this, for_screenshot, mon](bool ok, Rect r) {
-    if (!for_screenshot) {
-      if (ok) { region_ = r; region_monitor_ = mon; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(area_region_), TRUE); }
-      update_region_label();
-      gtk_widget_show(win_);
-      refresh_ui();
-    } else if (ok) {
-      region_monitor_ = mon;
-      screenshot(r);
-    } else {
-      gtk_widget_show(win_);
-    }
-  });
+  auto open_selector = [this, for_screenshot, mon, initial]() {
+    RegionSelector::run(mon, for_screenshot ? "Screenshot area" : "Recording area",
+                        for_screenshot ? "Capture" : "Use this region", initial,
+                        [this, for_screenshot, mon](bool ok, Rect r) {
+      region_pending_ = false;
+      if (!for_screenshot) {
+        if (ok) { region_ = r; region_monitor_ = mon; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(area_region_), TRUE); }
+        update_region_label();
+        gtk_widget_show(win_);
+        refresh_ui();
+      } else if (ok) {
+        region_monitor_ = mon;
+        screenshot(r);
+      } else {
+        gtk_widget_show(win_);
+      }
+    });
+  };
+  if (session_is_wayland() && RegionSelector::needs_hide_delay()) {
+    // Wait briefly so the hidden control window is not captured in the frozen backdrop.
+    struct Job { std::function<void()> fn; };
+    auto* job = new Job{std::move(open_selector)};
+    g_timeout_add(350, [](gpointer d) -> gboolean {
+      auto* j = static_cast<Job*>(d);
+      auto fn = std::move(j->fn);
+      delete j;
+      fn();
+      return G_SOURCE_REMOVE;
+    }, job);
+  } else {
+    open_selector();
+  }
 }
 
 void MainWindow::screenshot(const Rect& logical_area) {

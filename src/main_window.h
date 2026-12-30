@@ -109,6 +109,7 @@ class MainWindow {
   BorderDesigner border_;
   double content_scale_ = 1.0; 
   bool quit_after_ = false;
+  bool region_pending_ = false;
   bool click_backend_ok_ = true;
   int click_check_tries_ = 0;
 };
