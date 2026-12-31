@@ -35,6 +35,9 @@ add_executable(wiki-record
   src/camera.cpp
   src/border.cpp
   src/privacy_blur.cpp
+  src/laser_overlay.cpp
+  src/laser_capture.cpp
+  src/laser_toolbar.cpp
   src/blur_export.cpp
   src/blur_editor.cpp
 )

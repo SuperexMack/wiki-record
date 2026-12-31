@@ -14,6 +14,7 @@ namespace wr {
 class EvdevClickWatcher {
  public:
   using ClickListener = std::function<void()>;
+  using LeftButtonListener = std::function<void(bool pressed)>;
 
   EvdevClickWatcher() = default;
   ~EvdevClickWatcher();
@@ -31,6 +32,8 @@ class EvdevClickWatcher {
   bool has_device() const;
 
   ClickListener on_click;
+  // Left-button press/release state for the live laser trail (Wayland).
+  LeftButtonListener on_left_button;
 
  private:
   struct Device {
@@ -50,10 +53,14 @@ class EvdevClickWatcher {
   void drain_device(Device* d);
   void mark_dead(Device* d);
   void delete_device(Device* d);
+  void emit_button(int code, bool pressed);
   void emit_click(int code);
 
   std::vector<Device*> devices_;
   guint rescan_timer_ = 0;
+  gint64 last_button_us_ = 0;
+  int last_button_code_ = 0;
+  bool last_button_pressed_ = false;
   gint64 last_click_us_ = 0;
   int last_click_code_ = 0;
 };

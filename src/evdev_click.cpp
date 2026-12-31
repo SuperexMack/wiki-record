@@ -86,6 +86,11 @@ void EvdevClickWatcher::stop() {
     delete d;
   }
   devices_.clear();
+  last_button_us_ = 0;
+  last_button_code_ = 0;
+  last_button_pressed_ = false;
+  last_click_us_ = 0;
+  last_click_code_ = 0;
 }
 
 bool EvdevClickWatcher::has_device() const {
@@ -188,10 +193,26 @@ void EvdevClickWatcher::drain_device(Device* d) {
     struct input_event ev;
     std::memcpy(&ev, d->pending.data() + off, sizeof(ev));
     off += sizeof(ev);
-    if (ev.type == EV_KEY && ev.value == 1 && is_click_button(ev.code))
-      emit_click(ev.code);
+    if (ev.type == EV_KEY && is_click_button(ev.code)) {
+      if (ev.value == 1) emit_button(ev.code, true);
+      else if (ev.value == 0) emit_button(ev.code, false);
+    }
   }
   if (off > 0) d->pending.erase(d->pending.begin(), d->pending.begin() + off);
+}
+
+void EvdevClickWatcher::emit_button(int code, bool pressed) {
+  // Several event nodes can belong to one physical mouse; ignore duplicate
+  // reports from a second node in the same instant.
+  gint64 now = g_get_monotonic_time();
+  if (code == last_button_code_ && pressed == last_button_pressed_ &&
+      now - last_button_us_ < 15000)
+    return;
+  last_button_code_ = code;
+  last_button_pressed_ = pressed;
+  last_button_us_ = now;
+  if (code == BTN_LEFT && on_left_button) on_left_button(pressed);
+  if (pressed) emit_click(code);
 }
 
 void EvdevClickWatcher::emit_click(int code) {

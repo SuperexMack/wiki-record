@@ -26,6 +26,9 @@ struct Config {
   bool click_sound = true;
   bool live_blur = false;
   std::vector<LiveBlurArea> live_blur_areas;
+  bool laser_enabled = false;
+  int laser_duration_sec = 3;  // 0 = permanent until the recording ends
+  int laser_width = 8;         // trail thickness in output pixels
 
   static Config load();
   void save() const;

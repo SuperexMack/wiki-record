@@ -1,6 +1,7 @@
 #include "config.h"
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -71,12 +72,17 @@ Config Config::load() {
       }
       g_strfreev(parts);
     }
+    c.laser_enabled = getb("laser_enabled", c.laser_enabled);
+    c.laser_duration_sec = geti("laser_duration_sec", c.laser_duration_sec);
+    c.laser_width = geti("laser_width", c.laser_width);
   }
   g_key_file_free(kf);
   if (c.fps < 5 || c.fps > 120) c.fps = 30;
   if (c.quality < 0 || c.quality > 2) c.quality = 1;
   if (c.zoom_level < 0 || c.zoom_level > 2) c.zoom_level = 1;
   if (c.format != "mp4" && c.format != "mkv") c.format = "mp4";
+  c.laser_duration_sec = std::clamp(c.laser_duration_sec, 0, 3600);
+  c.laser_width = std::clamp(c.laser_width, 1, 40);
   if (c.output_dir.empty()) c.output_dir = default_output_dir();
   return c;
 }
@@ -106,6 +112,9 @@ void Config::save() const {
     g_free(one);
   }
   g_key_file_set_string(kf, "main", "live_blur_areas", regions.c_str());
+  g_key_file_set_boolean(kf, "main", "laser_enabled", laser_enabled);
+  g_key_file_set_integer(kf, "main", "laser_duration_sec", laser_duration_sec);
+  g_key_file_set_integer(kf, "main", "laser_width", laser_width);
   gchar* dir = g_path_get_dirname(config_path().c_str());
   g_mkdir_with_parents(dir, 0700);
   g_free(dir);

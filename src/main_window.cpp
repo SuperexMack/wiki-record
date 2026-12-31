@@ -72,13 +72,18 @@ headerbar.wr .title { color: #e6e6e8; font-weight: 600; }
 .seltoolbar { background: #15161a; border: 1px solid #2a2c32; border-radius: 10px; padding: 8px 10px; }
 .wr togglebutton, .wr radiobutton { color: #e6e6e8; }
 .wr togglebutton:checked { background: #3a2a2b; border-color: #e5484d; color: #ff8a8e; }
+window.laser-toolbar-window, window.laser-overlay-window { background-color: transparent; background-image: none; box-shadow: none; }
+.laser-toolbar { background: #15161a; border: 1px solid #2a2c32; border-radius: 10px; }
+.laser-toolbar button { padding: 5px 11px; color: #e6e6e8; }
+.laser-toolbar button.laser-paused { background: #3a2a2b; border-color: #e5484d; color: #ff8a8e; }
+.laser-grip { color: #8b8d94; padding: 0 3px; }
 )CSS";
 
 const char* kGrantInputScript = R"SH(
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 cat > /etc/udev/rules.d/70-wiki-record-input.rules <<'EOF'
-# Added by Wiki-Record: read access to pointer event devices (Wayland click sound)
+# Added by Wiki-Record: read access to pointer event devices (Wayland click sound / zoom)
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_POINTINGSTICK}=="1", TAG+="uaccess"
@@ -148,11 +153,31 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   click_backend_ok_ = !session_is_wayland() || EvdevClickWatcher::available();
   build_ui();
   recorder_.on_state = [this](RecState st) {
+    if (st != RecState::Recording) {
+      if (st == RecState::Paused && laser_mode_ && laser_recording_enabled_)
+        laser_resume_after_rec_pause_ = true;
+      if (laser_mode_ || laser_capture_.active()) set_laser_mode(false);
+    } else if (laser_resume_after_rec_pause_) {
+      laser_resume_after_rec_pause_ = false;
+      if (laser_recording_enabled_) set_laser_mode(true);
+    }
+    if (st == RecState::Idle || st == RecState::Stopping) {
+      laser_resume_after_rec_pause_ = false;
+      laser_recording_enabled_ = false;
+      laser_toolbar_.hide();
+      laser_capture_.stop();
+      laser_capture_.stop_live();
+    }
     if (st == RecState::Idle) evdev_clicks_.stop();
     if (tray_) tray_->set_state(st);
     refresh_ui();
   };
   recorder_.on_error = [this](const std::string& e) {
+    laser_resume_after_rec_pause_ = false;
+    set_laser_mode(false);
+    laser_toolbar_.hide();
+    laser_capture_.stop();
+    laser_capture_.stop_live();
     zoom_tracker_.stop();
     set_status("Recording failed: " + e, true);
     gtk_window_present(GTK_WINDOW(win_));
@@ -162,6 +187,35 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   evdev_clicks_.on_click = [this]() {
     recorder_.trigger_click_sound();
     zoom_tracker_.note_click();
+  };
+  evdev_clicks_.on_left_button = [this](bool down) { recorder_.laser_button(down); };
+  laser_capture_.on_escape = [this]() { set_laser_mode(false); };
+  laser_capture_.on_pointer = [this](bool down, bool have, double nx, double ny) {
+    recorder_.set_laser_pointer(down, have, nx, ny);
+  };
+  laser_capture_.on_draw = [this](cairo_t* cr, int width, int height) {
+    recorder_.draw_laser_live(cr, width, height);
+  };
+  auto toggle_laser = [this]() {
+    if (recorder_.state() != RecState::Recording) {
+      set_status("Laser mode is only available while recording");
+      return;
+    }
+    set_laser_mode(!laser_mode_);
+  };
+  laser_toolbar_.on_toggle_laser = toggle_laser;
+  laser_toolbar_.on_escape = [this]() {
+    if (laser_mode_) set_laser_mode(false);
+  };
+  auto erase_laser = [this]() {
+    recorder_.clear_laser();
+    laser_capture_.refresh();
+    set_status("Erased all laser trails");
+  };
+  laser_toolbar_.on_erase_all = erase_laser;
+  laser_toolbar_.on_geometry_changed = [this](const Rect& r) {
+    recorder_.set_laser_block_rect(laser_toolbar_.dragging() ? laser_area_ : r);
+    laser_capture_.set_pointer_block_rect(r);
   };
   recorder_.on_finished = [this](const std::string& p) {
     ZoomLog log = zoom_tracker_.stop();
@@ -178,10 +232,12 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   tray_->on_action = [this](const char* a) { g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr); };
   const char* s_acc[] = {"<Ctrl><Alt>s", nullptr}; const char* r_acc[] = {"<Ctrl><Alt>r", nullptr};
   const char* p_acc[] = {"<Ctrl><Alt>p", nullptr}; const char* q_acc[] = {"<Ctrl><Alt>q", nullptr};
+  const char* l_acc[] = {"<Ctrl><Alt>l", nullptr};
   gtk_application_set_accels_for_action(app_, "app.screenshot-region", s_acc);
   gtk_application_set_accels_for_action(app_, "app.show", r_acc);
   gtk_application_set_accels_for_action(app_, "app.pause-toggle", p_acc);
   gtk_application_set_accels_for_action(app_, "app.stop", q_acc);
+  gtk_application_set_accels_for_action(app_, "app.laser-toggle", l_acc);
   bool global = shortcuts_.install([this](const char* a) {
     g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr);
   });
@@ -190,6 +246,12 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   tick_id_ = g_timeout_add(200, [](gpointer d) -> gboolean {
     return static_cast<MainWindow*>(d)->tick() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
   }, this);
+}
+
+MainWindow::~MainWindow() {
+  laser_capture_.stop();
+  laser_capture_.stop_live();
+  laser_toolbar_.hide();
 }
 
 void MainWindow::present() { gtk_window_present(GTK_WINDOW(win_)); }
@@ -555,6 +617,99 @@ GtkWidget* MainWindow::build_settings_page() {
   gtk_box_pack_start(GTK_BOX(page), zcard, FALSE, FALSE, 0);
   update_zoom_card_ui();
 
+  GtkWidget* lcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  add_class(lcard, "card");
+  gtk_box_pack_start(GTK_BOX(lcard), css_label("LASER POINTER", "section"), FALSE, FALSE, 0);
+
+  laser_switch_ = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(laser_switch_), cfg_.laser_enabled);
+  g_signal_connect(laser_switch_, "notify::active", G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.laser_enabled = gtk_switch_get_active(GTK_SWITCH(o));
+    self->cfg_.save();
+    self->update_laser_card_ui();
+    self->refresh_ui();
+  }), this);
+  gtk_widget_set_tooltip_text(
+      laser_switch_,
+      "Draw a glowing laser trail on the recording without selecting or dragging content underneath");
+  gtk_box_pack_start(GTK_BOX(lcard),
+                     labeled_row("Laser pointer trail while recording", laser_switch_),
+                     FALSE, FALSE, 0);
+
+  laser_permanent_switch_ = gtk_switch_new();
+  gtk_switch_set_active(GTK_SWITCH(laser_permanent_switch_), cfg_.laser_duration_sec == 0);
+  g_signal_connect(laser_permanent_switch_, "notify::active",
+                   G_CALLBACK(+[](GObject* o, GParamSpec*, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    if (gtk_switch_get_active(GTK_SWITCH(o))) {
+      self->cfg_.laser_duration_sec = 0;
+    } else {
+      int sec = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(self->laser_duration_spin_));
+      self->cfg_.laser_duration_sec = std::clamp(sec, 1, 3600);
+    }
+    self->cfg_.save();
+    self->update_laser_card_ui();
+  }), this);
+  gtk_widget_set_tooltip_text(
+      laser_permanent_switch_,
+      "Keep laser trails until the recording ends instead of removing them after a set duration");
+  gtk_box_pack_start(GTK_BOX(lcard),
+                     labeled_row("Keep trails until recording ends (permanent)",
+                                 laser_permanent_switch_),
+                     FALSE, FALSE, 0);
+
+  laser_duration_spin_ = gtk_spin_button_new_with_range(1, 3600, 1);
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(laser_duration_spin_),
+                            cfg_.laser_duration_sec > 0 ? cfg_.laser_duration_sec : 3);
+  g_signal_connect(laser_duration_spin_, "value-changed",
+                   G_CALLBACK(+[](GtkSpinButton* s, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    if (self->cfg_.laser_duration_sec == 0) return;
+    self->cfg_.laser_duration_sec =
+        std::clamp(gtk_spin_button_get_value_as_int(s), 1, 3600);
+    self->cfg_.save();
+    self->update_laser_card_ui();
+  }), this);
+  gtk_widget_set_tooltip_text(
+      laser_duration_spin_,
+      "Seconds a laser trail stays visible after you release the left mouse button");
+  gtk_box_pack_start(GTK_BOX(lcard), labeled_row("Trail duration (seconds)", laser_duration_spin_),
+                     FALSE, FALSE, 0);
+
+  laser_width_spin_ = gtk_spin_button_new_with_range(1, 40, 1);
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(laser_width_spin_), cfg_.laser_width);
+  g_signal_connect(laser_width_spin_, "value-changed",
+                   G_CALLBACK(+[](GtkSpinButton* s, gpointer d) {
+    auto* self = static_cast<MainWindow*>(d);
+    self->cfg_.laser_width = std::clamp(gtk_spin_button_get_value_as_int(s), 1, 40);
+    self->cfg_.save();
+    self->update_laser_card_ui();
+  }), this);
+  gtk_widget_set_tooltip_text(laser_width_spin_,
+                              "Laser trail thickness in output video pixels");
+  gtk_box_pack_start(GTK_BOX(lcard), labeled_row("Trail thickness (pixels)", laser_width_spin_),
+                     FALSE, FALSE, 0);
+
+  laser_note_ = css_label("", "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(laser_note_), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(laser_note_), 42);
+  gtk_box_pack_start(GTK_BOX(lcard), laser_note_, FALSE, FALSE, 0);
+
+  GtkWidget* safe_note = css_label(
+      "Laser mode keeps clicks away from apps while it is on, so text and items "
+      "in websites or other apps are never selected or dragged. Press Esc (or "
+      "right-click) to hand the mouse back to apps. Press Ctrl+Alt+L (X11) or bind "
+      "the command wiki-record --laser-toggle (Wayland) to re-enter Laser mode. "
+      "While recording, the floating bar at the top of the screen also pauses or "
+      "resumes laser drawing, erases all trails, and can be dragged anywhere via "
+      "its grip.", "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(safe_note), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(safe_note), 42);
+  gtk_box_pack_start(GTK_BOX(lcard), safe_note, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(page), lcard, FALSE, FALSE, 0);
+  update_laser_card_ui();
+
   GtkWidget* cs_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   add_class(cs_card, "card");
   gtk_box_pack_start(GTK_BOX(cs_card), css_label("CLICK SOUND", "section"), FALSE, FALSE, 0);
@@ -649,13 +804,43 @@ void MainWindow::update_click_card_ui() {
       : "Click sound and Smart Zoom need read access to /dev/input mouse and touchpad devices");
   const char* text =
       !click_backend_ok_
-          ? "Click sound and Smart Zoom on Wayland need read access to mouse and touchpad devices "
-            "(/dev/input). Click below to grant it (asks for administrator authentication)."
+          ? "Click sound and Smart Zoom on Wayland need read access to mouse "
+            "and touchpad devices (/dev/input). Click below to grant it (asks for administrator "
+            "authentication)."
           : wayland
               ? "Plays a soft mouse-click effect in the recording using mouse button events "
                 "(Wayland). Pointer input access is enabled; you can remove it below."
               : "Plays a soft mouse-click effect in the recording whenever you click.";
   gtk_label_set_text(GTK_LABEL(click_note_), text);
+  update_laser_card_ui();
+}
+
+void MainWindow::update_laser_card_ui() {
+  if (!laser_note_ || !laser_duration_spin_) return;
+  const bool permanent = cfg_.laser_duration_sec == 0;
+  gtk_widget_set_sensitive(laser_duration_spin_, !permanent);
+  if (!cfg_.laser_enabled) {
+    gtk_label_set_text(GTK_LABEL(laser_note_),
+                       "Off — no laser trail will be drawn while recording.");
+    return;
+  }
+  gchar* text = nullptr;
+  if (permanent) {
+    text = g_strdup_printf(
+        "On — Laser mode starts with recording. Drag to draw live on screen and in the "
+        "video without touching the app underneath; trails stay until the recording ends. "
+        "Use the top screen bar to pause laser drawing or erase all trails. Thickness: %d px.",
+        cfg_.laser_width);
+  } else {
+    text = g_strdup_printf(
+        "On — Laser mode starts with recording. Drag to draw live on screen and in the "
+        "video without touching the app underneath; each trail disappears %d second(s) "
+        "after release. Use the top screen bar to pause laser drawing or erase all trails. "
+        "Thickness: %d px.",
+        cfg_.laser_duration_sec, cfg_.laser_width);
+  }
+  gtk_label_set_text(GTK_LABEL(laser_note_), text);
+  g_free(text);
 }
 
 void MainWindow::update_zoom_card_ui() {
@@ -695,7 +880,7 @@ void MainWindow::request_click_permission() {
   gtk_message_dialog_format_secondary_text(
       GTK_MESSAGE_DIALOG(dlg),
       "Wiki-Record needs read access to mouse and touchpad event devices (/dev/input/event*) "
-      "to detect clicks on Wayland for click sound and Smart Zoom.\n\n"
+      "to detect clicks and drags on Wayland for click sound and Smart Zoom.\n\n"
       "This installs a udev rule that grants your logged-in desktop user read access to pointer "
       "devices only (not keyboards). Administrator authentication is required.");
   gtk_dialog_add_button(GTK_DIALOG(dlg), "Cancel", GTK_RESPONSE_CANCEL);
@@ -820,7 +1005,7 @@ void MainWindow::poll_click_backend() {
   if (!session_is_wayland() || EvdevClickWatcher::available()) {
     refresh_click_backend();
     if (click_backend_ok_) {
-      set_status("Pointer input access enabled (click sound and Smart Zoom)");
+      set_status("Pointer input access enabled (click sound, Smart Zoom)");
       return;
     }
   }
@@ -863,7 +1048,7 @@ void MainWindow::show_click_permission_error(const std::string& detail) {
   if (click_grant_) gtk_widget_set_sensitive(click_grant_, TRUE);
   GtkWidget* dlg = gtk_message_dialog_new(
       GTK_WINDOW(win_), GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
-      GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Could not enable click sound / Smart Zoom input access");
+      GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "Could not enable pointer input access");
   gtk_message_dialog_format_secondary_text(
       GTK_MESSAGE_DIALOG(dlg),
       "%s\n\nYou can also grant access manually:\n"
@@ -1138,9 +1323,11 @@ void MainWindow::refresh_ui() {
   bool x11 = !session_is_wayland();
   bool zoom_on = cfg_.auto_zoom && (x11 || click_backend_ok_);
   bool click_on = cfg_.click_sound && click_backend_ok_;
+  bool laser_on = cfg_.laser_enabled;
   std::string extras;
   if (zoom_on) extras += " · Smart zoom";
   if (click_on) extras += " · Click sound";
+  if (laser_on) extras += laser_mode_ ? " · Laser mode ON" : " · Laser mode off";
   gchar* h = g_strdup_printf("%s · %d FPS · %s%s", cfg_.output_dir.c_str(), cfg_.fps,
                              cfg_.format == "mp4" ? "MP4" : "MKV", extras.c_str());
   gtk_label_set_text(GTK_LABEL(hint_), h);
@@ -1252,6 +1439,10 @@ void MainWindow::start_recording() {
     }
   }
   o.live_blur = cfg_.live_blur && !o.live_blur_rules.empty();
+  o.laser = cfg_.laser_enabled;
+  o.laser_duration_sec = cfg_.laser_duration_sec;
+  o.laser_width = cfg_.laser_width;
+  o.laser_area = logical_area;
   o.mic = cfg_.mic && audio_ok_;
   o.mic_device = cfg_.mic_device;
   o.system_audio = cfg_.system_audio && audio_ok_;
@@ -1263,14 +1454,49 @@ void MainWindow::start_recording() {
   g_content_scale = o.border_style >= 0 ? border_content_scale() : 1.0;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mic_mute_), FALSE);
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sys_mute_), FALSE);
+  laser_mode_ = false;
+  laser_recording_enabled_ = false;
+  laser_resume_after_rec_pause_ = false;
+  laser_area_ = logical_area;
+  laser_capture_.set_pointer_block_rect(Rect{});
+  recorder_.set_laser_block_rect(Rect{});
+  recorder_.set_laser_drawing(false);
+  bool laser_live_ok = false;
+  const bool wayland = session_is_wayland();
+  if (o.laser && logical_area.valid()) {
+    std::string live_err;
+    if (wayland) {
+      // Check support before the portal picker opens instead of mapping a
+      // fullscreen overlay on top of the desktop's share-selection dialog.
+      laser_live_ok = laser_capture_.live_supported(live_err);
+    } else {
+      laser_live_ok = laser_capture_.start_live(logical_area, live_err);
+    }
+    if (!laser_live_ok)
+      g_message("Live laser overlay unavailable: %s", live_err.c_str());
+    // The click-through live overlay is captured together with the desktop, so
+    // draw the laser there. Only fall back to burning strokes into the frames
+    // when no live overlay can be shown, which keeps the laser visible both on
+    // screen and in the saved recording without drawing every stroke twice.
+    o.laser_burn_in = !laser_live_ok;
+  }
   std::string err;
   set_status("Starting…");
   if (!recorder_.start(o, err)) {
+    laser_capture_.stop_live();
+    laser_toolbar_.hide();
     set_status(err, true);
     refresh_ui();
     return;
   }
-  if (!session_is_wayland()) {
+  if (o.laser && wayland && laser_live_ok) {
+    std::string live_err;
+    if (!laser_capture_.start_live(logical_area, live_err)) {
+      g_message("Live laser overlay unavailable: %s", live_err.c_str());
+      laser_live_ok = false;
+    }
+  }
+  if (!wayland) {
     if (cfg_.auto_zoom || o.click_sound) {
       zoom_tracker_.start(logical_area, [this]() { return recorder_.elapsed(); },
                           [this]() { return recorder_.state() == RecState::Recording; });
@@ -1291,8 +1517,64 @@ void MainWindow::start_recording() {
         g_message("Wayland pointer tracking unavailable: no readable mouse devices");
     }
   }
+  if (o.laser) {
+    // Transparent full-monitor overlay with a draggable control bar. Its input
+    // region covers only the bar, so clicks everywhere else pass through.
+    laser_toolbar_.show(logical_area, true);
+    laser_recording_enabled_ = true;
+    set_laser_mode(true);
+  }
   camera_.begin_recording();
   gtk_window_iconify(GTK_WINDOW(win_));
+}
+
+bool MainWindow::set_laser_mode(bool on) {
+  if (!on) {
+    const bool was_active = laser_mode_ || laser_capture_.active();
+    laser_toolbar_.set_laser_on(false);
+    if (!was_active) return true;
+    recorder_.set_laser_drawing(false);
+    // Release pointer/keyboard capture on both X11 and Wayland so apps get
+    // normal input back. The floating bar stays available to resume or erase.
+    laser_capture_.stop();
+    laser_mode_ = false;
+    laser_capture_.refresh();
+    if (tray_) tray_->set_laser_active(false);
+    refresh_ui();
+    set_status("Laser paused — mouse clicks apps normally; use the top bar to resume");
+    return true;
+  }
+  if (recorder_.state() != RecState::Recording || !laser_recording_enabled_) return false;
+  if (laser_mode_) return true;
+  std::string err;
+  if (!laser_capture_.start(laser_area_, err)) {
+    laser_toolbar_.set_laser_on(false);
+    g_message("Laser mode unavailable: %s", err.c_str());
+    set_status("Laser mode unavailable: " + err, true);
+    return false;
+  }
+  laser_mode_ = true;
+  recorder_.set_laser_drawing(true);
+  laser_toolbar_.set_laser_on(true);
+  laser_capture_.refresh();
+  if (tray_) tray_->set_laser_active(true);
+  refresh_ui();
+  set_status("Laser mode on — drag to draw, Esc exits");
+  return true;
+}
+
+void MainWindow::toggle_laser_mode() {
+  if (recorder_.state() != RecState::Recording) {
+    set_status("Laser mode is only available while recording");
+    return;
+  }
+  if (!laser_recording_enabled_) {
+    set_status(cfg_.laser_enabled
+                   ? "Laser mode is unavailable in this recording"
+                   : "Turn on Laser pointer in Settings first");
+    return;
+  }
+  set_laser_mode(!laser_mode_);
 }
 
 void MainWindow::quit_app() {

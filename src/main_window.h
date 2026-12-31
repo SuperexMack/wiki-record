@@ -13,6 +13,8 @@
 #include "camera.h"
 #include "border.h"
 #include "blur_editor.h"
+#include "laser_capture.h"
+#include "laser_toolbar.h"
 #include <memory>
 
 namespace wr {
@@ -20,11 +22,13 @@ namespace wr {
 class MainWindow {
  public:
   explicit MainWindow(GtkApplication* app);
+  ~MainWindow();
   void present();
 
   void start_recording();
   void toggle_pause();
   void stop_recording();
+  void toggle_laser_mode();
   void quit_app();
   void screenshot_full() { screenshot(Rect{}); }
   void screenshot_region() { choose_region(true); }
@@ -43,6 +47,7 @@ class MainWindow {
   void refresh_audio_devices();
   void update_click_card_ui();
   void update_zoom_card_ui();
+  void update_laser_card_ui();
   void refresh_click_backend();
   void request_click_permission();
   void run_click_permission_helper();
@@ -58,6 +63,7 @@ class MainWindow {
   void update_live_blur_controls();
   void screenshot(const Rect& logical_area, const std::string& prefetched_full = {});
   bool begin_zoom(const std::string& path, const ZoomLog& log);
+  bool set_laser_mode(bool on);
   Rect to_capture(const Rect& logical, int scale) const;
   int selected_monitor() const;
   void update_region_label();
@@ -100,6 +106,11 @@ class MainWindow {
   GtkWidget* click_remove_ = nullptr;
   GtkWidget* zoom_switch_ = nullptr;
   GtkWidget* zoom_note_ = nullptr;
+  GtkWidget* laser_switch_ = nullptr;
+  GtkWidget* laser_permanent_switch_ = nullptr;
+  GtkWidget* laser_duration_spin_ = nullptr;
+  GtkWidget* laser_width_spin_ = nullptr;
+  GtkWidget* laser_note_ = nullptr;
   std::vector<AudioDevice> mic_devs_, sys_devs_;
   bool audio_ok_ = false;
   Rect region_;
@@ -110,6 +121,8 @@ class MainWindow {
   Recorder recorder_;
   ZoomTracker zoom_tracker_;
   EvdevClickWatcher evdev_clicks_;
+  LaserCapture laser_capture_;
+  LaserToolbar laser_toolbar_;
   ZoomExporter zoom_export_;
   std::vector<Rect> monitors_;
   guint tick_id_ = 0;
@@ -123,6 +136,10 @@ class MainWindow {
   bool region_pending_ = false;
   bool click_backend_ok_ = true;
   int click_check_tries_ = 0;
+  Rect laser_area_;
+  bool laser_recording_enabled_ = false;
+  bool laser_mode_ = false;
+  bool laser_resume_after_rec_pause_ = false;
 };
 
 }  // namespace wr

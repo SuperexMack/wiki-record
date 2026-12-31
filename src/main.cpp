@@ -18,6 +18,7 @@ void run_action(GApplication* app, const std::string& name) {
   if (name == "start") w->start_recording();
   else if (name == "pause-toggle") w->toggle_pause();
   else if (name == "stop") w->stop_recording();
+  else if (name == "laser-toggle") w->toggle_laser_mode();
   else if (name == "screenshot") w->screenshot_full();
   else if (name == "screenshot-region") w->screenshot_region();
   else if (name == "quit") w->quit_app();
@@ -34,7 +35,7 @@ void on_action(GSimpleAction* a, GVariant*, gpointer app) {
 }
 
 void on_startup(GApplication* app, gpointer) {
-  for (const char* n : {"start", "pause-toggle", "stop", "show", "screenshot", "screenshot-region", "quit"}) {
+  for (const char* n : {"start", "pause-toggle", "stop", "laser-toggle", "show", "screenshot", "screenshot-region", "quit"}) {
     GSimpleAction* a = g_simple_action_new(n, nullptr);
     g_signal_connect(a, "activate", G_CALLBACK(on_action), app);
     g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(a));
@@ -43,7 +44,7 @@ void on_startup(GApplication* app, gpointer) {
 }
 
 gint on_local_options(GApplication* app, GVariantDict* opts, gpointer) {
-  const char* names[] = {"start", "pause-toggle", "stop", "screenshot", "screenshot-region", "show", "quit"};
+  const char* names[] = {"start", "pause-toggle", "stop", "laser-toggle", "screenshot", "screenshot-region", "show", "quit"};
   for (const char* n : names) {
     if (!g_variant_dict_contains(opts, n)) continue;
     g_application_register(app, nullptr, nullptr);
@@ -68,6 +69,8 @@ int main(int argc, char** argv) {
                                 "Pause or resume the current recording", nullptr);
   g_application_add_main_option(G_APPLICATION(app), "stop", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE,
                                 "Stop the current recording", nullptr);
+  g_application_add_main_option(G_APPLICATION(app), "laser-toggle", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE,
+                                "Toggle click-blocking laser drawing mode while recording", nullptr);
   g_application_add_main_option(G_APPLICATION(app), "screenshot", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE,
                                 "Take a full-screen screenshot", nullptr);
   g_application_add_main_option(G_APPLICATION(app), "screenshot-region", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE,

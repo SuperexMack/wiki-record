@@ -12,12 +12,14 @@ class Tray {
   Tray();
   bool available() const { return available_; }
   void set_state(RecState s);
+  void set_laser_active(bool on);
   std::function<void(const char* action)> on_action;
 
  private:
   bool available_ = false;
   void* indicator_ = nullptr;
-  void* items_[5] = {};
+  void* items_[7] = {};
+  bool laser_active_ = false;
 };
 
 }  // namespace wr

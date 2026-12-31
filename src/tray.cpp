@@ -13,6 +13,7 @@ const Entry kEntries[] = {{"Show Wiki-Record", "show"},
                           {"Start recording", "start"},
                           {"Pause / Resume", "pause-toggle"},
                           {"Stop recording", "stop"},
+                          {"Laser mode", "laser-toggle"},
                           {"Screenshot…", "screenshot-region"},
                           {"Quit", "quit"}};
 }
@@ -32,7 +33,7 @@ Tray::Tray() {
       if (self->on_action) self->on_action(static_cast<const char*>(g_object_get_data(G_OBJECT(w), "action")));
     }), this);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
-    if (n >= 1 && n <= 3) items_[n] = it;
+    if (n >= 0 && n < 7) items_[n] = it;
     if (n == 3) gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     ++n;
   }
@@ -53,9 +54,22 @@ void Tray::set_state(RecState s) {
   gtk_widget_set_sensitive(GTK_WIDGET(items_[1]), idle);
   gtk_widget_set_sensitive(GTK_WIDGET(items_[2]), live);
   gtk_widget_set_sensitive(GTK_WIDGET(items_[3]), live);
+  gtk_widget_set_sensitive(GTK_WIDGET(items_[4]), s == RecState::Recording);
   gtk_menu_item_set_label(GTK_MENU_ITEM(items_[2]), s == RecState::Paused ? "Resume" : "Pause");
+  set_laser_active(laser_active_ && s == RecState::Recording);
 #else
   (void)s;
+#endif
+}
+
+void Tray::set_laser_active(bool on) {
+#ifdef WR_HAVE_APPINDICATOR
+  laser_active_ = on;
+  if (!available_ || !items_[4]) return;
+  gtk_menu_item_set_label(GTK_MENU_ITEM(items_[4]),
+                          on ? "Laser mode: ON (Esc exits)" : "Laser mode");
+#else
+  (void)on;
 #endif
 }
 

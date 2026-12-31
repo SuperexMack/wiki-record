@@ -3,6 +3,7 @@
 #include "privacy_blur.h"
 #include <gst/app/gstappsrc.h>
 #include <gst/video/video.h>
+#include <gdk/gdk.h>
 #include <glib/gstdio.h>
 #include <algorithm>
 #include <cmath>
@@ -80,6 +81,7 @@ Recorder::~Recorder() {
     pipeline_ = nullptr;
   }
   cleanup_cursor_overlay();
+  cleanup_laser();
   if (bus_watch_) g_source_remove(bus_watch_);
   if (stop_timer_) g_source_remove(stop_timer_);
 }
@@ -101,10 +103,11 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
   std::string src;
   const int fps = o.fps;
   crop_left_ = crop_top_ = crop_right_ = crop_bottom_ = 0;
-  cursor_overlay_ = false;
 
   if (wayland_) {
-    if (!screencast_open(cast_, o.show_cursor, o.track_cursor, err)) return "";
+    // Laser drawing also needs cursor position metadata, even when Smart Zoom
+    // is off, so request it whenever either feature needs the pointer.
+    if (!screencast_open(cast_, o.show_cursor, o.track_cursor || o.laser, err)) return "";
     // Ask PipeWire for plain system-memory frames instead of DMABuf/DRM
     // modifiers. pipewiresrc prefers DMABuf caps whenever the downstream
     // converter accepts them; on Pop!_OS/COSMIC some DMABuf modifiers cannot
@@ -133,7 +136,6 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
     // Cursor-metadata mode leaves the cursor out of the frames; draw a standard
     // arrow ourselves so the recording still shows it when requested.
     if (cast_.cursor_metadata && o.show_cursor) {
-      cursor_overlay_ = true;
       src += " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=cursor";
     }
   } else {
@@ -153,12 +155,16 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
       live_blur
           ? " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=liveblur"
           : "";
+  // Laser strokes are drawn in the screen-frame space before any border
+  // decoration, so they stay on the recorded screen content with a border.
+  const std::string laser = (o.laser && o.laser_burn_in)
+      ? " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=laser" : "";
   // The border is drawn on BGRx frames before they are converted for the encoder.
   const std::string border = o.border_style >= 0
       ? " ! videoconvert ! video/x-raw,format=BGRx ! cairooverlay name=border" : "";
   std::string enc =
       " ! queue leaky=downstream max-size-buffers=8 max-size-bytes=0 max-size-time=0" + live +
-      border +
+      laser + border +
       " ! videoconvert ! video/x-raw,format=I420"
       " ! x264enc tune=zerolatency speed-preset=ultrafast pass=quant quantizer=" +
       std::to_string(quantizer_for(o.quality)) + " key-int-max=" + std::to_string(fps * 2) +
@@ -218,11 +224,13 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
       return false;
     }
   }
-  if (((opts.live_blur && !opts.live_blur_rules.empty()) || opts.border_style >= 0) &&
+  if (((opts.live_blur && !opts.live_blur_rules.empty()) || opts.border_style >= 0 ||
+       (opts.laser && opts.laser_burn_in)) &&
       !has_element("cairooverlay")) {
     err = "Missing GStreamer element 'cairooverlay'. Install gstreamer1.0-plugins-bad.";
     return false;
   }
+  cleanup_laser();
   opts_ = opts;
   wayland_ = session_is_wayland();
   {
@@ -248,6 +256,7 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
     err = std::string("Pipeline error: ") + (e ? e->message : "unknown");
     g_clear_error(&e);
     if (pipeline_) { gst_object_unref(pipeline_); pipeline_ = nullptr; }
+    cleanup_laser();
     if (wayland_) {
       screencast_close(cast_);
       if (cast_.fd >= 0) { close(cast_.fd); cast_.fd = -1; }
@@ -256,14 +265,25 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   }
   if (opts_.live_blur && !opts_.live_blur_rules.empty())
     attach_live_blur(pipeline_, opts_.live_blur_rules);
+  if (opts_.laser) {
+    laser_overlay_.configure(opts_.laser_duration_sec, opts_.laser_width);
+    GstElement* el = gst_bin_get_by_name(GST_BIN(pipeline_), "laser");
+    if (el) {
+      g_signal_connect(el, "draw", G_CALLBACK(laser_draw_cb), this);
+      gst_object_unref(el);
+    }
+  }
   if (opts_.border_style >= 0) attach_border(pipeline_, opts_.border_style);
-  if (cursor_overlay_) attach_cursor_overlay();
+  // Cursor metadata is needed even when the arrow itself is hidden, because
+  // Wayland Smart Zoom and laser drawing both read the pointer position here.
+  if (cast_.cursor_metadata) attach_cursor_overlay();
   if (opts_.click_sound) {
     click_src_ = gst_bin_get_by_name(GST_BIN(pipeline_), "clicksrc");
     if (!click_src_) {
       err = "Could not create the click sound audio source";
       gst_element_set_state(pipeline_, GST_STATE_NULL);
       cleanup_cursor_overlay();
+      cleanup_laser();
       gst_object_unref(pipeline_); pipeline_ = nullptr;
       if (wayland_) { screencast_close(cast_); if (cast_.fd >= 0) close(cast_.fd); cast_.fd = -1; }
       return false;
@@ -284,6 +304,7 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
     err = "Could not start the capture pipeline";
     gst_element_set_state(pipeline_, GST_STATE_NULL);
     cleanup_cursor_overlay();
+    cleanup_laser();
     g_source_remove(bus_watch_); bus_watch_ = 0;
     if (click_src_) { gst_object_unref(click_src_); click_src_ = nullptr; }
     gst_object_unref(pipeline_); pipeline_ = nullptr;
@@ -292,6 +313,11 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   }
   start_us_ = g_get_monotonic_time();
   paused_total_us_ = 0;
+  if (opts_.laser) {
+    laser_now_sec_.store(0.0);
+    laser_wayland_button_down_ = false;
+    laser_timer_ = g_timeout_add(10, laser_timer_cb, this);
+  }
   if (click_src_) {
     click_synth_.reset();
     click_samples_ = 0;
@@ -323,6 +349,7 @@ void Recorder::stop() {
     gst_element_set_state(pipeline_, GST_STATE_PLAYING);
   }
   set_state(RecState::Stopping);
+  if (laser_timer_) { g_source_remove(laser_timer_); laser_timer_ = 0; }
   end_click_audio();
   gst_element_send_event(pipeline_, gst_event_new_eos());   // muxer writes its index on EOS
   stop_timer_ = g_timeout_add_seconds(10, stop_timeout_cb, this);
@@ -345,6 +372,116 @@ void Recorder::trigger_click_sound() {
   int64_t at = int64_t(std::llround(elapsed() * ClickSynth::kRate));
   if (at < click_samples_) at = click_samples_;
   click_synth_.trigger(at);
+}
+
+void Recorder::laser_button(bool down) {
+  if (!opts_.laser || !wayland_) return;
+  laser_wayland_button_down_ = down;
+  if (state_ == RecState::Recording) laser_tick();
+}
+
+void Recorder::set_laser_drawing(bool on) {
+  if (!on) {
+    laser_overlay_pointer_active_ = false;
+    laser_overlay_pointer_down_ = false;
+    laser_overlay_pointer_have_ = false;
+  }
+  laser_drawing_.store(on);
+  if (state_ == RecState::Recording) laser_tick();
+}
+
+void Recorder::set_laser_pointer(bool down, bool have, double nx, double ny) {
+  if (!opts_.laser || !wayland_) return;
+  laser_overlay_pointer_active_ = true;
+  laser_overlay_pointer_down_ = down;
+  laser_overlay_pointer_have_ = have;
+  laser_overlay_pointer_nx_ = nx;
+  laser_overlay_pointer_ny_ = ny;
+  if (state_ == RecState::Recording) laser_tick();
+}
+
+void Recorder::clear_laser() {
+  laser_overlay_.reset();
+}
+
+void Recorder::draw_laser_live(cairo_t* cr, int width, int height) const {
+  laser_overlay_.draw(cr, laser_now_sec_.load(), width, height);
+}
+
+void Recorder::cleanup_laser() {
+  if (laser_timer_) {
+    g_source_remove(laser_timer_);
+    laser_timer_ = 0;
+  }
+  laser_overlay_.reset();
+  laser_now_sec_.store(0.0);
+  laser_wayland_button_down_ = false;
+  laser_overlay_pointer_active_ = false;
+  laser_overlay_pointer_down_ = false;
+  laser_overlay_pointer_have_ = false;
+  laser_block_rect_ = Rect{};
+}
+
+gboolean Recorder::laser_timer_cb(gpointer self) {
+  static_cast<Recorder*>(self)->laser_tick();
+  return G_SOURCE_CONTINUE;
+}
+
+void Recorder::laser_tick() {
+  if (!opts_.laser) return;
+  const double now = elapsed();
+  if (state_ != RecState::Recording) {
+    if (state_ == RecState::Paused) {
+      laser_now_sec_.store(now);
+      laser_overlay_.finish_active(now);
+    }
+    return;
+  }
+  laser_now_sec_.store(now);
+  if (!laser_drawing_.load()) {
+    laser_overlay_.sample(now, false, false, 0.0, 0.0);
+    return;
+  }
+
+  bool down = false, have = false;
+  double nx = 0.0, ny = 0.0;
+  if (wayland_ && laser_overlay_pointer_active_) {
+    down = laser_overlay_pointer_down_;
+    have = laser_overlay_pointer_have_;
+    nx = laser_overlay_pointer_nx_;
+    ny = laser_overlay_pointer_ny_;
+  } else if (wayland_) {
+    down = laser_wayland_button_down_;
+    have = cursor_visible_position(nx, ny);
+  } else {
+    GdkDisplay* display = gdk_display_get_default();
+    GdkSeat* seat = display ? gdk_display_get_default_seat(display) : nullptr;
+    GdkDevice* ptr = seat ? gdk_seat_get_pointer(seat) : nullptr;
+    GdkWindow* root = gdk_get_default_root_window();
+    Rect area = opts_.laser_area.valid()
+                    ? opts_.laser_area
+                    : (opts_.area.valid() ? opts_.area : opts_.monitor);
+    if (ptr && root && area.valid()) {
+      gdouble px = 0, py = 0;
+      GdkModifierType mask = GdkModifierType(0);
+      gdk_window_get_device_position_double(root, ptr, &px, &py, &mask);
+      const Rect& block = laser_block_rect_;
+      const bool over_toolbar = block.valid() && px >= block.x && px < block.x + block.w &&
+                                py >= block.y && py < block.y + block.h;
+      if (!over_toolbar) {
+        nx = (px - area.x) / double(area.w);
+        ny = (py - area.y) / double(area.h);
+        have = nx >= 0.0 && nx <= 1.0 && ny >= 0.0 && ny <= 1.0;
+        down = (mask & GDK_BUTTON1_MASK) != 0;
+      }
+    }
+  }
+  laser_overlay_.sample(now, down, have, nx, ny);
+}
+
+void Recorder::laser_draw_cb(GstElement*, cairo_t* cr, guint64, guint64, gpointer self) {
+  auto* r = static_cast<Recorder*>(self);
+  r->laser_overlay_.draw(cr, r->laser_now_sec_.load());
 }
 
 gboolean Recorder::click_timer_cb(gpointer self) {
@@ -482,6 +619,14 @@ bool Recorder::cursor_normalized(double& x, double& y) const {
   return true;
 }
 
+bool Recorder::cursor_visible_position(double& x, double& y) const {
+  std::lock_guard<std::mutex> lk(cursor_mu_);
+  if (!have_cursor_ || !cursor_visible_) return false;
+  x = cursor_nx_;
+  y = cursor_ny_;
+  return true;
+}
+
 void Recorder::cursor_draw_cb(GstElement*, cairo_t* cr, guint64, guint64, gpointer self) {
   auto* r = static_cast<Recorder*>(self);
   bool visible = false;
@@ -570,6 +715,7 @@ void Recorder::finish(bool ok, const std::string& err) {
   cleanup_click_audio();
   gst_element_set_state(pipeline_, GST_STATE_NULL);
   cleanup_cursor_overlay();
+  cleanup_laser();
   gst_object_unref(pipeline_);
   pipeline_ = nullptr;
   if (bus_watch_) { g_source_remove(bus_watch_); bus_watch_ = 0; }

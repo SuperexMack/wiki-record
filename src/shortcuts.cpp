@@ -13,7 +13,8 @@ namespace wr {
 namespace {
 
 struct Bind { KeySym sym; KeyCode code; const char* action; };
-Bind g_binds[] = {{XK_s, 0, "screenshot-region"}, {XK_r, 0, "show"}, {XK_p, 0, "pause-toggle"}, {XK_q, 0, "stop"}};
+Bind g_binds[] = {{XK_s, 0, "screenshot-region"}, {XK_r, 0, "show"}, {XK_p, 0, "pause-toggle"},
+                 {XK_q, 0, "stop"}, {XK_l, 0, "laser-toggle"}};
 Shortcuts::Callback g_cb;
 bool g_grab_failed = false;
 

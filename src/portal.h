@@ -16,7 +16,8 @@ struct ScreenCastSession {
 };
 
 // `cursor_metadata` requests cursor position metadata instead of embedding the
-// cursor (smart zoom on Wayland). Falls back to show_cursor if unsupported.
+// cursor (Smart Zoom, and the laser pointer input fallback on Wayland). Falls back to
+// show_cursor if unsupported.
 bool screencast_open(ScreenCastSession& s, bool show_cursor, bool cursor_metadata,
                      std::string& err);
 void screencast_close(ScreenCastSession& s);

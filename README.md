@@ -52,6 +52,7 @@
 - MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality.
 - Optional mouse cursor, recording timer and status indicator.
 - **Live privacy blur while recording** (X11 and Wayland): on the **Record** tab, turn on **PRIVACY BLUR (LIVE DURING RECORDING)** and add one or more exact **W×H** areas with the full-screen drag selector. Every selected area stays blurred for the entire recording, in place on every frame; use **Remove** / **Clear all** to edit the list. Switch it **off** to record with no blur at all. The selected areas (and switch state) are saved in your config for next time.
+- **Laser pointer trail while recording** (X11 and Wayland): in **Settings → LASER POINTER**, turn on the laser trail. Recording starts in **Laser mode**, where left-button drags draw a glowing pointer stroke on the live screen and in the recorded video, without clicking, selecting text, following links or dragging items in the app underneath. A floating control bar appears at the top of the screen with **Pause laser** / **Resume laser** and **Erase all** buttons; drag its grip to move it anywhere on the monitor. Choose how many **seconds** each trail stays after release, or turn on **permanent** to keep trails until the recording ends, and set the trail **thickness** in pixels. Press **Esc** (or right-click) to leave Laser mode and use apps normally; press **Ctrl+Alt+L** on X11, or run `wiki-record --laser-toggle` from a desktop shortcut on Wayland, to enter Laser mode again. Switch the feature **off** to record normally.
 
 ### Video Blur
 
@@ -122,6 +123,14 @@ Customize your webcam appearance with different camera overlay shapes.
 - Applied after you stop recording, with an option to keep the original.
 - Skipped when the camera overlay is used.
 - On Wayland, Smart Zoom needs read access to pointer event devices (`/dev/input/event*`) and a desktop portal that supports cursor metadata. While active, the cursor is drawn as a standard arrow.
+
+### Laser pointer
+
+- Turn on **Settings → LASER POINTER** and start recording: **Laser mode** is active from the start. A crosshair appears and you can draw on any website or app while left-dragging; the underlying page never receives the click, so text, images and links are not selected or dragged.
+- Press **Esc** (or right-click) to hand the mouse and keyboard back to your apps. On X11 press **Ctrl+Alt+L** to re-enter Laser mode at any time; on Wayland bind `wiki-record --laser-toggle` in your desktop's custom shortcuts (or use the tray menu while Laser mode is off).
+- Each stroke can fade after the configured **seconds** or stay **permanent** until the recording ends, with adjustable **thickness**. Trails are shown live on the physical screen and captured into the recording, so both stay in sync; the timed fade applies to both as well. If the live overlay is unavailable, the strokes are burned into the recorded frames instead.
+- While recording, a floating bar at the top of the screen has **Pause laser** / **Resume laser** and **Erase all** buttons. Pause stops new strokes and returns normal mouse input to apps while keeping existing trails; click Resume to draw again. **Erase all** immediately clears every stroke from the live screen and from future recorded frames. Drag the bar by its grip or background to move it anywhere on the monitor; its buttons remain clickable and the bar itself never leaves laser marks.
+- On X11, Laser mode uses an X11 pointer and keyboard grab with a crosshair cursor, and the control bar is a small override-redirect window so it never hides the desktop. On Wayland it uses a transparent full-screen input overlay plus transparent full-monitor controls, with input restricted to the control bar so clicks elsewhere reach the apps underneath; this depends on your compositor supporting transparent always-on-top windows. If you get stuck in Laser mode on Wayland, right-click exits, or run `wiki-record --laser-toggle` from another terminal/desktop shortcut.
 
 ### Audio
 
@@ -202,6 +211,7 @@ Contributions are welcome! For project setup, build, install, uninstall, and det
 | Ctrl+Alt+R | Open the recording controls |
 | Ctrl+Alt+P | Pause / Resume |
 | Ctrl+Alt+Q | Stop recording |
+| Ctrl+Alt+L | Toggle Laser mode while recording (X11) |
 
 - **X11:** shortcuts work globally, even when the window is minimized.
 - **Wayland:** they work only while the Wiki-Record window is focused. For global use, add custom shortcuts in your desktop settings that run these commands:
@@ -213,6 +223,7 @@ wiki-record --show
 wiki-record --start
 wiki-record --pause-toggle
 wiki-record --stop
+wiki-record --laser-toggle
 wiki-record --quit
 ```
 
@@ -253,6 +264,7 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 | Region selection | Yes | Yes | Via scene setup | Yes |
 | Video blur editor (live blur preview, timeline, playhead timings, ms/µs time fields, Play/Pause preview) | Yes, unlimited, X11 + Wayland | No | Via scene setup | No |
 | Live blur while recording (on/off switch, multiple exact areas) | Yes, X11 + Wayland | No | Via scene setup | No |
+| Laser pointer trail while recording (selection-free Laser mode, live screen + video, on/off, seconds or permanent, thickness, draggable Pause/Resume laser + Erase all bar) | Yes, X11 + Wayland | No | Via plugins/setup | No |
 | Pause / Resume | Yes | No | Yes | Yes |
 | Mic + system audio | Yes | Limited | Yes | Yes |
 | Webcam overlay | Yes, 8 shapes | No | Yes | No |
