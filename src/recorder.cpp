@@ -100,7 +100,7 @@ void Recorder::set_state(RecState s) {
 }
 
 std::string Recorder::build_description(const RecordOptions& o, bool want_cursor_metadata,
-                                        std::string& err) {
+                                        bool system_memory, std::string& err) {
   std::string src;
   const int fps = o.fps;
   crop_left_ = crop_top_ = crop_right_ = crop_bottom_ = 0;
@@ -109,18 +109,25 @@ std::string Recorder::build_description(const RecordOptions& o, bool want_cursor
     // Laser drawing also needs cursor position metadata, even when Smart Zoom
     // is off, so request it whenever either feature needs the pointer.
     if (!screencast_open(cast_, o.show_cursor, want_cursor_metadata, err)) return "";
-    // Ask PipeWire for plain system-memory frames instead of DMABuf/DRM
-    // modifiers. pipewiresrc prefers DMABuf caps whenever the downstream
-    // converter accepts them; on Pop!_OS/COSMIC some DMABuf modifiers cannot
-    // be imported and fail negotiation with "Internal data stream error".
-    // We already copy frames for videoconvert, so system memory avoids that
-    // path. always-copy=true also keeps frames out of the PipeWire buffer pool.
-    src = "pipewiresrc name=pwsrc fd=" + std::to_string(cast_.fd) + " path=" +
-          std::to_string(cast_.node) +
-          " always-copy=true do-timestamp=true keepalive-time=1000"
-          " ! video/x-raw(memory:SystemMemory)"
-          " ! videoconvert ! videorate ! "
-          "video/x-raw,framerate=" + std::to_string(fps) + "/1";
+    // Buffer memory type is decided by the start() retry ladder. DMABuf is
+    // tried first: on mutter 50.1 SHM screencast streams freeze for the
+    // duration of any fullscreen direct-scanout window. SystemMemory
+    // (always-copy) is the fallback for backends whose DMABuf modifiers
+    // cannot be imported (e.g. some COSMIC setups).
+    if (system_memory) {
+      src = "pipewiresrc name=pwsrc fd=" + std::to_string(cast_.fd) + " path=" +
+            std::to_string(cast_.node) +
+            " always-copy=true do-timestamp=true keepalive-time=1000"
+            " ! video/x-raw(memory:SystemMemory)"
+            " ! videoconvert ! videorate ! "
+            "video/x-raw,framerate=" + std::to_string(fps) + "/1";
+    } else {
+      src = "pipewiresrc name=pwsrc fd=" + std::to_string(cast_.fd) + " path=" +
+            std::to_string(cast_.node) +
+            " always-copy=false do-timestamp=true keepalive-time=1000"
+            " ! videoconvert ! videorate ! "
+            "video/x-raw,framerate=" + std::to_string(fps) + "/1";
+    }
     if (o.area.valid() && (!o.monitor.valid() || cast_.width <= 0))
       g_warning("Wayland region crop skipped: monitor %dx%d stream %dx%d", o.monitor.w,
                 o.monitor.h, cast_.width, cast_.height);
@@ -250,14 +257,21 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   g_mkdir_with_parents(dir, 0755);
   g_free(dir);
 
-  // Cursor-metadata streams (portal cursor mode 4) are advertised by some
-  // backends that then fail to deliver frames (pipewiresrc stops with an
-  // error during preroll). Retrying once without metadata keeps the
-  // recording alive; Smart Zoom / laser pointer tracking then degrade
-  // gracefully instead of aborting the recording.
-  bool want_cursor_metadata = opts_.track_cursor || opts_.laser;
-  for (int attempt = 0;; ++attempt) {
-  std::string desc = build_description(opts_, want_cursor_metadata, err);
+  // Retry ladder for Wayland capture backends that advertise a mode they
+  // then fail to deliver (cursor-metadata streams dying during preroll, or
+  // DMABuf modifiers that cannot be imported): DMABuf first (SHM streams
+  // freeze during fullscreen direct scanout on mutter 50.1), then embedded
+  // cursor, then system-memory frames. Recording keeps working at the first
+  // stage the backend can actually deliver; Smart Zoom / laser pointer
+  // tracking degrade gracefully instead of aborting the recording.
+  struct CaptureAttempt { bool want_metadata; bool system_memory; };
+  std::vector<CaptureAttempt> attempts;
+  if (opts_.track_cursor || opts_.laser) attempts.push_back({true, false});
+  attempts.push_back({false, false});
+  attempts.push_back({false, true});
+  for (size_t attempt = 0; attempt < attempts.size(); ++attempt) {
+  std::string desc =
+      build_description(opts_, attempts[attempt].want_metadata, attempts[attempt].system_memory, err);
   if (desc.empty()) return false;
   pipeline_desc_ = desc;
 
@@ -334,8 +348,6 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   }
   if (!failed) break;
 
-  bool retry_without_metadata =
-      attempt == 0 && want_cursor_metadata && cast_.cursor_metadata;
   err = "Could not start the capture pipeline";
   gst_element_set_state(pipeline_, GST_STATE_NULL);
   cleanup_cursor_overlay();
@@ -344,9 +356,8 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   if (click_src_) { gst_object_unref(click_src_); click_src_ = nullptr; }
   gst_object_unref(pipeline_); pipeline_ = nullptr;
   if (wayland_) { screencast_close(cast_); if (cast_.fd >= 0) close(cast_.fd); cast_.fd = -1; }
-  if (!retry_without_metadata) return false;
-  want_cursor_metadata = false;
-  g_message("Capture pipeline failed with cursor metadata; retrying without it");
+  if (attempt + 1 >= attempts.size()) return false;
+  g_message("Capture pipeline failed; retrying with fallback capture settings");
   }
   start_us_ = g_get_monotonic_time();
   paused_total_us_ = 0;

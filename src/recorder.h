@@ -100,7 +100,7 @@ class Recorder {
   void finish(bool ok, const std::string& err);
   void set_state(RecState s);
   std::string build_description(const RecordOptions& o, bool want_cursor_metadata,
-                                std::string& err);
+                                bool system_memory, std::string& err);
 
   static GstPadProbeReturn cursor_probe_cb(GstPad*, GstPadProbeInfo*, gpointer self);
   static void cursor_draw_cb(GstElement*, cairo_t*, guint64, guint64, gpointer self);

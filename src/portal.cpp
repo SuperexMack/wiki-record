@@ -413,17 +413,48 @@ std::string portal_screenshot(std::string& err) {
     return g_variant_new("(sa{sv})", parent.c_str(), &b);
   }, &res, err, 60);
   std::string out;
-  if (ok) {
+  bool user_cancelled = false;
+  auto take_uri = [&](GVariant* r) {
     const gchar* uri = nullptr;
-    if (g_variant_lookup(res, "uri", "&s", &uri)) {
+    if (r && g_variant_lookup(r, "uri", "&s", &uri)) {
       gchar* f = g_filename_from_uri(uri, nullptr, nullptr);
       if (f) { out = f; g_free(f); }
     }
+  };
+  if (ok) {
+    take_uri(res);
     if (out.empty()) err = "Portal returned no screenshot";
     g_variant_unref(res);
+  } else if (err == "Cancelled") {
+    user_cancelled = true;
+  }
+  // GNOME 50 refuses a non-interactive screenshot request with a bare error
+  // when no permission is stored yet. Retry once interactively so the shell
+  // can show its share dialog and store the permission.
+  if (out.empty() && !user_cancelled) {
+    std::string err2;
+    GVariant* res2 = nullptr;
+    bool ok2 = portal_request(conn, "org.freedesktop.portal.Screenshot", "Screenshot",
+                              [&](const std::string& tok) {
+                                GVariantBuilder b;
+                                g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+                                g_variant_builder_add(&b, "{sv}", "handle_token",
+                                                      g_variant_new_string(tok.c_str()));
+                                g_variant_builder_add(&b, "{sv}", "interactive",
+                                                      g_variant_new_boolean(TRUE));
+                                return g_variant_new("(sa{sv})", parent.c_str(), &b);
+                              }, &res2, err2, 120);
+    if (ok2) {
+      take_uri(res2);
+      g_variant_unref(res2);
+    } else if (err2 == "Cancelled") {
+      user_cancelled = true;
+    }
+    if (!out.empty()) err.clear(); else err = err2;
   }
   g_object_unref(conn);
-  if (out.empty()) out = mutter_grab_screenshot();
+  // Direct Mutter grab is the last resort (never after an explicit cancel).
+  if (out.empty() && !user_cancelled) out = mutter_grab_screenshot();
   if (!out.empty()) err.clear();
   return out;
 }

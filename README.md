@@ -261,6 +261,7 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 - **Rough edges around the camera shape:** enable your desktop's compositor.
 - **No tray icon on GNOME:** install the "AppIndicator and KStatusNotifierItem Support" extension.
 - **Black recording on Wayland:** make sure `xdg-desktop-portal` and your desktop's portal backend are installed.
+- **Recording frozen/stuttering on GNOME 50 (mutter 50.1):** mutter 50.1 stops delivering frames to shared-memory (SHM) screencast streams while a fullscreen window uses direct scanout. Wiki-Record now negotiates DMABuf streams first on Wayland (falling back to system memory only if the backend cannot deliver DMABuf), which avoids the freeze. If *every* portal dialog (file chooser, screenshot, sharing) suddenly hangs after a monitor change, the portal daemon itself can deadlock on Ubuntu 26.04's portal build — restart it with `systemctl --user restart xdg-desktop-portal`.
 
 ## How Wiki-Record compares
 
