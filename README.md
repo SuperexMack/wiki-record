@@ -27,7 +27,8 @@
   <a href="#install-ubuntu--debian">Install</a> ·
   <a href="#contribution-guidelines">Contribution Guidelines</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
-  <a href="#troubleshooting">Troubleshooting</a>
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#support-the-project">Support</a>
 </p>
 
 ---
@@ -286,6 +287,20 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 > Details about other applications are based on general knowledge and can vary by version or distribution.
 
 Wiki-Record is meant to replace OBS. It aims to be the lightweight "just record my screen" tool for everyday use.
+
+## Support the Project
+
+Wiki-Record is built and maintained in my free time. If it helps your workflow, tutorials, or studies — and you'd like to see it keep improving — you can support its development through either platform below. Every contribution is genuinely appreciated.
+
+<p align="center">
+  <a href="https://buymeacoffee.com/mohitsati">
+    <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support%20the%20project-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee">
+  </a>
+  &nbsp;
+  <a href="https://github.com/sponsors/SuperexMack">
+    <img src="https://img.shields.io/badge/GitHub%20Sponsors-sponsor%20development-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors">
+  </a>
+</p>
 
 ## Author
 
