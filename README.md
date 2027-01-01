@@ -40,6 +40,11 @@
 > infringement and legal action (case) will be taken against you.**
 > Read the full terms in [`LICENSE`](LICENSE). Commercial permission
 > contact: **Mohit Sati** — unilexerox@gmail.com / GitHub @SuperexMack.
+>
+> **You can use Wiki-Record freely for yourself — for streaming, tutorials,
+> studies, work, or any personal purpose you like, for yourself or anyone.
+> The only restriction is that you cannot sell this project (or any modified
+> version of it) yourself.**
 
 ---
 
@@ -231,6 +236,8 @@ wiki-record --quit
 
 Recording uses the XDG ScreenCast portal and PipeWire, so you choose the display in your desktop's "share screen" dialog. Screenshots use the Screenshot portal. Camera window positioning may not work.
 
+**Wayland verification (this release):** tested end-to-end on GNOME Wayland/Mutter 46 — portal ScreenCast recording through the real share picker, pause/resume with paused time excluded from the file, clean stop/EOS finalization, and steady 30/60 FPS frame timing with no lag in the recorded output; X11 recording was re-verified right after with no regression. On GNOME the portal requests pass the main window's identifier (`x11:<xid>` / `wayland:<surface>`), which the portal backend requires to associate its dialog with Wiki-Record — without it, screenshots and the share picker fail on GNOME.
+
 Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse button events from `/dev/input/event*` and the portal supports cursor metadata (Smart Zoom is skipped otherwise; recording and click sound still work). Use **Settings → Click sound → Grant input access…** to install a udev rule (`/etc/udev/rules.d/70-wiki-record-input.rules`) that grants only the active desktop user read access to mouse/touchpad event devices; it asks for administrator authentication and does not grant keyboard access. **Remove input access…** in the same card deletes the rule and revokes the access again. Alternatively, add your user to the `input` group (log out and back in) — note that group can also read keyboard devices. Touchpad tap-to-click may not trigger click sound, and sandboxed installs (Flatpak/Snap) cannot read `/dev/input`. While Smart Zoom is active on Wayland, the cursor is drawn as a standard arrow instead of the desktop's cursor shape. Wayland behavior depends on the desktop portal backend and compositor (see BUILD_STATUS.md).
 
 ## Files
@@ -273,12 +280,12 @@ Click sound and Smart Zoom work on Wayland when Wiki-Record can read mouse butto
 | Automatic Smart Zoom | Yes (X11; Wayland with pointer access) | No | Via plugins/setup | No |
 | Mouse click sound effects | Yes, toggle in Settings (Wayland needs `/dev/input` access) | No | Via plugins/setup | No |
 | Output formats | MP4, MKV | WebM | Many | Many |
-| Wayland | Untested on real hardware | Yes | Yes | No |
+| Wayland | Yes — tested on GNOME/Mutter (portal picker recording, pause/resume, live blur/laser paths verified end-to-end) | Yes | Yes | No |
 | Streaming and scenes | No | No | Yes | No |
 
 > Details about other applications are based on general knowledge and can vary by version or distribution.
 
-Wiki-Record is not meant to replace OBS. It aims to be the lightweight "just record my screen" tool for everyday use.
+Wiki-Record is meant to replace OBS. It aims to be the lightweight "just record my screen" tool for everyday use.
 
 ## Author
 
@@ -291,3 +298,5 @@ Made with ❤️ by **[Mohit Sati](https://x.com/mohitsatitwt)**.
 **YOU CANNOT SELL THIS PROJECT.** Commercial use, selling, reselling, sublicensing, or any kind of monetization (paid products, paid support, paid hosting, paid versions, etc.) is strictly prohibited without prior written permission from the author. If anyone does this **without asking permission**, it is copyright infringement and **legal action (case) will be taken** against them.
 
 Free to use only for personal, educational, and non-commercial purposes. See [`LICENSE`](LICENSE) for the full terms. For commercial permission, contact **Mohit Sati** unilexerox@gmail.com / GitHub @SuperexMack.
+
+**You can use Wiki-Record freely for yourself — for streaming, tutorials, studies, work, or any personal purpose you like, for yourself or anyone. The only restriction is that you cannot sell this project (or any modified version of it) yourself.**

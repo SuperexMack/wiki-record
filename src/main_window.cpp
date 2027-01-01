@@ -1474,11 +1474,15 @@ void MainWindow::start_recording() {
     }
     if (!laser_live_ok)
       g_message("Live laser overlay unavailable: %s", live_err.c_str());
-    // The click-through live overlay is captured together with the desktop, so
-    // draw the laser there. Only fall back to burning strokes into the frames
-    // when no live overlay can be shown, which keeps the laser visible both on
-    // screen and in the saved recording without drawing every stroke twice.
-    o.laser_burn_in = !laser_live_ok;
+    // Always burn the laser into the recorded frames too, on top of the live
+    // on-screen overlay. Depending only on the capture source grabbing the
+    // live overlay window loses the laser in the saved file whenever the
+    // compositor/display server does not capture that overlay (or it fails
+    // to start after the recorder, Wayland path below). The user must see
+    // the laser on screen while recording AND have it in the recording;
+    // the two draws use identical coordinates, so overlap at worst renders
+    // the same glow slightly stronger.
+    o.laser_burn_in = true;
   }
   std::string err;
   set_status("Starting…");

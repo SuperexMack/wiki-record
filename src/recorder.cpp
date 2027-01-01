@@ -99,7 +99,8 @@ void Recorder::set_state(RecState s) {
   if (on_state) on_state(s);
 }
 
-std::string Recorder::build_description(const RecordOptions& o, std::string& err) {
+std::string Recorder::build_description(const RecordOptions& o, bool want_cursor_metadata,
+                                        std::string& err) {
   std::string src;
   const int fps = o.fps;
   crop_left_ = crop_top_ = crop_right_ = crop_bottom_ = 0;
@@ -107,7 +108,7 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
   if (wayland_) {
     // Laser drawing also needs cursor position metadata, even when Smart Zoom
     // is off, so request it whenever either feature needs the pointer.
-    if (!screencast_open(cast_, o.show_cursor, o.track_cursor || o.laser, err)) return "";
+    if (!screencast_open(cast_, o.show_cursor, want_cursor_metadata, err)) return "";
     // Ask PipeWire for plain system-memory frames instead of DMABuf/DRM
     // modifiers. pipewiresrc prefers DMABuf caps whenever the downstream
     // converter accepts them; on Pop!_OS/COSMIC some DMABuf modifiers cannot
@@ -120,6 +121,9 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
           " ! video/x-raw(memory:SystemMemory)"
           " ! videoconvert ! videorate ! "
           "video/x-raw,framerate=" + std::to_string(fps) + "/1";
+    if (o.area.valid() && (!o.monitor.valid() || cast_.width <= 0))
+      g_warning("Wayland region crop skipped: monitor %dx%d stream %dx%d", o.monitor.w,
+                o.monitor.h, cast_.width, cast_.height);
     if (o.area.valid() && o.monitor.valid() && cast_.width > 0) {
       // Region given in logical screen coordinates -> scale to the stream's pixel size.
       double sx = double(cast_.width) / o.monitor.w, sy = double(cast_.height) / o.monitor.h;
@@ -246,7 +250,14 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   g_mkdir_with_parents(dir, 0755);
   g_free(dir);
 
-  std::string desc = build_description(opts_, err);
+  // Cursor-metadata streams (portal cursor mode 4) are advertised by some
+  // backends that then fail to deliver frames (pipewiresrc stops with an
+  // error during preroll). Retrying once without metadata keeps the
+  // recording alive; Smart Zoom / laser pointer tracking then degrade
+  // gracefully instead of aborting the recording.
+  bool want_cursor_metadata = opts_.track_cursor || opts_.laser;
+  for (int attempt = 0;; ++attempt) {
+  std::string desc = build_description(opts_, want_cursor_metadata, err);
   if (desc.empty()) return false;
   pipeline_desc_ = desc;
 
@@ -300,16 +311,42 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
   bus_watch_ = gst_bus_add_watch(bus, bus_cb, this);
   gst_object_unref(bus);
 
-  if (gst_element_set_state(pipeline_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-    err = "Could not start the capture pipeline";
-    gst_element_set_state(pipeline_, GST_STATE_NULL);
-    cleanup_cursor_overlay();
-    cleanup_laser();
-    g_source_remove(bus_watch_); bus_watch_ = 0;
-    if (click_src_) { gst_object_unref(click_src_); click_src_ = nullptr; }
-    gst_object_unref(pipeline_); pipeline_ = nullptr;
-    if (wayland_) { screencast_close(cast_); if (cast_.fd >= 0) close(cast_.fd); cast_.fd = -1; }
-    return false;
+  GstStateChangeReturn change = gst_element_set_state(pipeline_, GST_STATE_PLAYING);
+  GstStateChangeReturn preroll = change;
+  if (change == GST_STATE_CHANGE_ASYNC) {
+    GstState cur = GST_STATE_NULL;
+    preroll = gst_element_get_state(pipeline_, &cur, nullptr, 1 * GST_SECOND);
+  }
+  bool failed = change == GST_STATE_CHANGE_FAILURE || preroll == GST_STATE_CHANGE_FAILURE;
+  if (!failed && wayland_ && cast_.cursor_metadata) {
+    // Some backends accept the stream and kill it a few hundred ms later
+    // (pipewiresrc "streaming stopped"). Pump the bus briefly so that early
+    // error is caught here, where retrying without cursor metadata is safe.
+    in_start_pump_ = true;
+    early_failure_ = false;
+    gint64 deadline = g_get_monotonic_time() + 2 * GST_SECOND;
+    while (!early_failure_ && g_get_monotonic_time() < deadline) {
+      g_main_context_iteration(nullptr, FALSE);
+      g_usleep(5000);
+    }
+    in_start_pump_ = false;
+    failed = early_failure_;
+  }
+  if (!failed) break;
+
+  bool retry_without_metadata =
+      attempt == 0 && want_cursor_metadata && cast_.cursor_metadata;
+  err = "Could not start the capture pipeline";
+  gst_element_set_state(pipeline_, GST_STATE_NULL);
+  cleanup_cursor_overlay();
+  cleanup_laser();
+  if (bus_watch_) { g_source_remove(bus_watch_); bus_watch_ = 0; }
+  if (click_src_) { gst_object_unref(click_src_); click_src_ = nullptr; }
+  gst_object_unref(pipeline_); pipeline_ = nullptr;
+  if (wayland_) { screencast_close(cast_); if (cast_.fd >= 0) close(cast_.fd); cast_.fd = -1; }
+  if (!retry_without_metadata) return false;
+  want_cursor_metadata = false;
+  g_message("Capture pipeline failed with cursor metadata; retrying without it");
   }
   start_us_ = g_get_monotonic_time();
   paused_total_us_ = 0;
@@ -684,6 +721,9 @@ void Recorder::handle_message(GstMessage* msg) {
       finish(true, "");
       break;
     case GST_MESSAGE_ERROR: {
+      // During the start pump an error is recorded for Recorder::start to
+      // handle (possible retry without cursor metadata) instead of finishing.
+      if (in_start_pump_) { early_failure_ = true; return; }
       GError* e = nullptr;
       gchar* dbg = nullptr;
       gst_message_parse_error(msg, &e, &dbg);

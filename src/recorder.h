@@ -99,7 +99,8 @@ class Recorder {
   void handle_message(GstMessage* msg);
   void finish(bool ok, const std::string& err);
   void set_state(RecState s);
-  std::string build_description(const RecordOptions& o, std::string& err);
+  std::string build_description(const RecordOptions& o, bool want_cursor_metadata,
+                                std::string& err);
 
   static GstPadProbeReturn cursor_probe_cb(GstPad*, GstPadProbeInfo*, gpointer self);
   static void cursor_draw_cb(GstElement*, cairo_t*, guint64, guint64, gpointer self);
@@ -109,6 +110,8 @@ class Recorder {
 
   GstElement* pipeline_ = nullptr;
   std::string pipeline_desc_;
+  bool in_start_pump_ = false;     // true while start() polls the bus for early errors
+  bool early_failure_ = false;     // set by handle_message during that pump
   GstElement* click_src_ = nullptr;
   GstPad* cursor_probe_pad_ = nullptr;
   gulong cursor_probe_id_ = 0;

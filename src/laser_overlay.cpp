@@ -19,19 +19,48 @@ void LaserOverlay::reset() {
 }
 
 void LaserOverlay::prune_locked(double now_sec) {
-  if (duration_sec_ <= 0.0) return;
-  size_t write = 0;
-  int new_active = -1;
-  for (size_t i = 0; i < strokes_.size(); ++i) {
-    Stroke& s = strokes_[i];
-    const bool keep = s.active || (now_sec - s.ended_at <= duration_sec_);
-    if (!keep) continue;
-    if (int(i) == active_) new_active = int(write);
-    if (write != i) strokes_[write] = std::move(s);
-    ++write;
+  // Keep at most max_pts points (first/last preserved). Hand-drawn strokes are
+  // sampled at up to 100 Hz, so long finished strokes would otherwise make
+  // every later frame re-rasterize thousands of segments (4 glow passes
+  // each) and the recording progressively lags the longer it runs.
+  auto decimate_stroke = [](Stroke& s, size_t max_pts) {
+    if (s.pts.size() <= max_pts || max_pts < 2) return;
+    std::vector<Point> kept;
+    kept.reserve(max_pts);
+    const double stride = double(s.pts.size() - 1) / double(max_pts - 1);
+    for (size_t i = 0; i < max_pts; ++i) kept.push_back(s.pts[size_t(std::lround(i * stride))]);
+    s.pts.swap(kept);
+  };
+  constexpr size_t kMaxPointsPerStroke = 120;
+  constexpr size_t kMaxTotalPoints = 1500;
+  if (duration_sec_ > 0.0) {
+    size_t write = 0;
+    int new_active = -1;
+    for (size_t i = 0; i < strokes_.size(); ++i) {
+      Stroke& s = strokes_[i];
+      const bool keep = s.active || (now_sec - s.ended_at <= duration_sec_);
+      if (!keep) continue;
+      if (int(i) == active_) new_active = int(write);
+      if (write != i) strokes_[write] = std::move(s);
+      ++write;
+    }
+    strokes_.resize(write);
+    active_ = new_active;
   }
-  strokes_.resize(write);
-  active_ = new_active;
+  // Bound the draw cost of permanent/old strokes: decimate finished strokes
+  // and progressively halve the oldest ones if the total still exceeds the cap.
+  size_t total = 0;
+  for (Stroke& s : strokes_) {
+    if (!s.active) decimate_stroke(s, kMaxPointsPerStroke);
+    total += s.pts.size();
+  }
+  for (Stroke& s : strokes_) {
+    if (total <= kMaxTotalPoints) break;
+    if (s.active || s.pts.size() <= 20) continue;
+    size_t before = s.pts.size();
+    decimate_stroke(s, before / 2);
+    total -= before - s.pts.size();
+  }
 }
 
 void LaserOverlay::finish_active(double now_sec) {
@@ -81,6 +110,14 @@ void LaserOverlay::sample(double now_sec, bool down, bool have_pos, double nx, d
     const double d2 = dx * dx + dy * dy;
     if (d2 > 1e-12 && (d2 >= 0.000004 || now_sec - p.t >= 0.04)) {
       s.pts.push_back({now_sec, nx, ny});
+      // A single long scribble must not grow draw cost without bound either.
+      if (s.pts.size() > 250) {
+        std::vector<Point> kept;
+        kept.reserve(140);
+        const double stride = double(s.pts.size() - 1) / 139.0;
+        for (size_t i = 0; i < 140; ++i) kept.push_back(s.pts[size_t(std::lround(i * stride))]);
+        s.pts.swap(kept);
+      }
     }
   }
   prune_locked(now_sec);
@@ -137,8 +174,13 @@ void LaserOverlay::draw(cairo_t* cr, double now_sec, int W, int H) const {
       cairo_set_source_rgba(cr, r, g, b, a);
       cairo_stroke(cr);
     };
-    stroke_path(base * 3.4, 1.0, 0.05, 0.04, 0.18);
-    stroke_path(base * 2.1, 1.0, 0.10, 0.06, 0.35);
+    if (s.active) {
+      stroke_path(base * 3.4, 1.0, 0.05, 0.04, 0.18);
+      stroke_path(base * 2.1, 1.0, 0.10, 0.06, 0.35);
+    }
+    // Finished strokes use two passes instead of four: they accumulate over
+    // a long recording, and re-rasterizing every glow pass of every old
+    // stroke on every frame is what made long recordings lag progressively.
     stroke_path(base * 1.25, 1.0, 0.16, 0.08, 0.95);
     stroke_path(std::max(1.0, base * 0.45), 1.0, 0.92, 0.72, 0.95);
   }

@@ -103,7 +103,9 @@ void ZoomTracker::poll() {
   double cx = last_in_x_;
   double cy = last_in_y_;
   bool moved = cx != last_x_ || cy != last_y_;
-  if ((moved && t - last_move_t_ >= 0.016) || t - last_move_t_ >= 0.20) {
+  // Stationary keepalive only every 2s: the old 200ms sample grew the log
+  // (and export-time scans) for the whole recording with no benefit.
+  if ((moved && t - last_move_t_ >= 0.016) || t - last_move_t_ >= 2.0) {
     log_.moves.push_back({t, cx, cy});
     last_move_t_ = t;
     last_x_ = cx;
@@ -127,7 +129,7 @@ void ZoomTracker::poll_wayland() {
   double cx = last_in_x_;
   double cy = last_in_y_;
   bool moved = cx != last_x_ || cy != last_y_;
-  if ((moved && t - last_move_t_ >= 0.016) || t - last_move_t_ >= 0.20) {
+  if ((moved && t - last_move_t_ >= 0.016) || t - last_move_t_ >= 2.0) {
     log_.moves.push_back({t, cx, cy});
     last_move_t_ = t;
     last_x_ = cx;

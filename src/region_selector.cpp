@@ -501,8 +501,13 @@ gboolean launch_wayland_fallback(gpointer data) {
   std::string full_path;
   GdkPixbuf* backdrop = capture_wayland_backdrop(disp, geom, full_path);
   if (!backdrop) {
+    // No portal screenshot (backend quirk): still offer the selector with a
+    // transparent overlay instead of cancelling region selection outright.
+    // Mutter draws a dark backdrop behind it, but the box, handles and
+    // toolbar stay usable, and the screenshot itself retries the portal.
     if (!full_path.empty()) g_remove(full_path.c_str());
-    if (done) done(false, Rect{}, {});
+    launch_gtk_selector(idx, title.c_str(), confirm_label.c_str(), initial, std::move(done),
+                        nullptr, {});
     return G_SOURCE_REMOVE;
   }
   launch_gtk_selector(idx, title.c_str(), confirm_label.c_str(), initial, std::move(done), backdrop,
@@ -857,7 +862,13 @@ gboolean on_x_grab_retry(gpointer data) {
   auto* s = static_cast<XSel*>(data);
   s->grab_timer = 0;
   if (s->finished || (s->pgrabbed && s->kgrabbed)) return G_SOURCE_REMOVE;
-  if (s->grab_retries >= kGrabRetryLimit) return G_SOURCE_REMOVE;
+  if (s->grab_retries >= kGrabRetryLimit) {
+    // Grabs never succeeded (e.g. rootless XWayland refusing them): finish
+    // gracefully instead of leaving an invisible, ungrabbed overlay behind
+    // with the main window hidden forever.
+    x_finish(s, false);
+    return G_SOURCE_REMOVE;
+  }
   ++s->grab_retries;
   x_try_grabs(s);
   if (g_xerr_seen) {
@@ -1122,12 +1133,16 @@ bool try_run_xwayland(GdkDisplay* disp, const GdkRectangle& mon,
     return false;
   }
 
-  s->done = std::move(done);
   XMapRaised(dpy, s->win);
   x_try_grabs(s);
   x_schedule_grab_retry(s);
   // Drain events read into Xlib's buffer during the grab replies before watching the fd.
-  if (!x_process_events(s, true)) return true;
+  // Keep `done` unassigned until the overlay survives this first drain: if it
+  // finishes here (protocol error), x_finish runs with an empty callback and
+  // we can still hand `done` back so the caller falls back to the GTK selector
+  // instead of silently cancelling the selection.
+  if (!x_process_events(s, true)) return false;
+  s->done = std::move(done);
 
   guint fd_watch = g_unix_fd_add(ConnectionNumber(s->dpy),
                                  GIOCondition(G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL),

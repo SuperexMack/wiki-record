@@ -1,17 +1,75 @@
 #include "portal.h"
 #include <gio/gunixfdlist.h>
+#include <glib/gstdio.h>
+#include <gst/gst.h>
+#include <gtk/gtk.h>
+#include <set>
 #include <unistd.h>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#if defined(GDK_WINDOWING_X11)
+#include <gdk/gdkx.h>
+#endif
+#if defined(GDK_WINDOWING_WAYLAND)
+#include <gdk/gdkwayland.h>
+#endif
 
 namespace wr {
 
 bool session_is_wayland() {
+  // The GDK backend is authoritative when a display exists: it stays correct
+  // when DISPLAY is also set (XWayland) or XDG_SESSION_TYPE is missing.
+  GdkDisplay* d = gdk_display_get_default();
+  if (d) {
+#if defined(GDK_WINDOWING_WAYLAND)
+    if (GDK_IS_WAYLAND_DISPLAY(d)) return true;
+#endif
+#if defined(GDK_WINDOWING_X11)
+    if (GDK_IS_X11_DISPLAY(d)) return false;
+#endif
+  }
   const char* t = g_getenv("XDG_SESSION_TYPE");
   return (t && g_strcmp0(t, "wayland") == 0) || (g_getenv("WAYLAND_DISPLAY") && !g_getenv("DISPLAY"));
 }
+
+namespace {
+
+// Portal "window identifier" for the main window. GNOME's portal backend
+// fails the request outright ("Failed to associate portal window with parent
+// window", response 2) when this is empty, so pass the real identifier the
+// way libportal does: "x11:<xid>" or "wayland:<wl_surface>".
+std::string parent_window_identifier() {
+  GList* wins = gtk_window_list_toplevels();
+  GtkWidget* any = nullptr;
+  for (GList* l = wins; l; l = l->next) {
+    if (!GTK_IS_WINDOW(l->data)) continue;
+    if (!any) any = GTK_WIDGET(l->data);
+    if (gtk_widget_get_visible(GTK_WIDGET(l->data))) { any = GTK_WIDGET(l->data); break; }
+  }
+  g_list_free(wins);
+  if (!any) return "";
+  GdkWindow* gw = gtk_widget_get_window(any);
+  if (!gw) return "";
+  char buf[96];
+#if defined(GDK_WINDOWING_WAYLAND)
+  if (GDK_IS_WAYLAND_WINDOW(gw)) {
+    snprintf(buf, sizeof(buf), "wayland:%p",
+             (void*)gdk_wayland_window_get_wl_surface(gw));
+    return buf;
+  }
+#endif
+#if defined(GDK_WINDOWING_X11)
+  if (GDK_IS_X11_WINDOW(gw)) {
+    snprintf(buf, sizeof(buf), "x11:%u", (unsigned)gdk_x11_window_get_xid(gw));
+    return buf;
+  }
+#endif
+  return "";
+}
+
+}  // namespace
 
 namespace {
 
@@ -160,11 +218,12 @@ bool screencast_open(ScreenCastSession& s, bool show_cursor, bool cursor_metadat
   if (!ok) { screencast_close(s); return false; }
 
   // 3. Start (the portal shows the display picker here)
+  std::string parent = parent_window_identifier();
   ok = portal_request(s.conn, iface, "Start", [&](const std::string& tok) {
     GVariantBuilder b;
     g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&b, "{sv}", "handle_token", g_variant_new_string(tok.c_str()));
-    return g_variant_new("(osa{sv})", s.session_path.c_str(), "", &b);
+    return g_variant_new("(osa{sv})", s.session_path.c_str(), parent.c_str(), &b);
   }, &res, err);
   if (!ok) { screencast_close(s); return false; }
   GVariant* streams = g_variant_lookup_value(res, "streams", G_VARIANT_TYPE("a(ua{sv})"));
@@ -223,6 +282,118 @@ void screencast_close(ScreenCastSession& s) {
   if (s.conn) { g_object_unref(s.conn); s.conn = nullptr; }
 }
 
+namespace {
+
+// Node ids currently on the PipeWire core (via pw-dump), for diffing.
+std::set<unsigned> pipewire_node_ids() {
+  std::set<unsigned> ids;
+  if (!g_find_program_in_path("pw-dump")) return ids;
+  gchar* out = nullptr;
+  if (!g_spawn_command_line_sync("pw-dump", &out, nullptr, nullptr, nullptr) || !out) {
+    g_free(out);
+    return ids;
+  }
+  const char* p = out;
+  while ((p = strstr(p, "PipeWire:Interface:Node")) != nullptr) {
+    const char* start = p > out + 200 ? p - 200 : out;
+    const char* idp = nullptr;
+    for (const char* q = start; q < p; ++q)
+      if (strncmp(q, "\"id\":", 5) == 0) idp = q;
+    if (idp) ids.insert((unsigned)strtoul(idp + 5, nullptr, 10));
+    p += 10;
+  }
+  g_free(out);
+  return ids;
+}
+
+GVariant* empty_vardict_variant() {
+  GVariantBuilder b;
+  g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+  return g_variant_new("(a{sv})", &b);
+}
+
+// GNOME-only screenshot fallback: grab one frame from a direct Mutter
+// ScreenCast session (no picker). Used when the Screenshot portal returns
+// no image, so region selection still gets a real desktop backdrop instead
+// of a black overlay. Returns a temp PNG path (caller owns deletion) or "".
+std::string mutter_grab_screenshot() {
+  if (!gst_is_initialized()) gst_init(nullptr, nullptr);
+  GError* e = nullptr;
+  GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &e);
+  if (!conn) { g_clear_error(&e); return ""; }
+  auto call = [&](const char* path, const char* iface, const char* method, GVariant* params,
+                  const GVariantType* reply) -> GVariant* {
+    GError* ce = nullptr;
+    GVariant* r = g_dbus_connection_call_sync(conn, "org.gnome.Mutter.ScreenCast", path, iface,
+                                              method, params, reply, G_DBUS_CALL_FLAGS_NONE,
+                                              10000, nullptr, &ce);
+    g_clear_error(&ce);
+    return r;
+  };
+  GVariant* sr = call("/org/gnome/Mutter/ScreenCast", "org.gnome.Mutter.ScreenCast",
+                      "CreateSession", empty_vardict_variant(), G_VARIANT_TYPE("(o)"));
+  if (!sr) { g_object_unref(conn); return ""; }
+  const gchar* sess = nullptr;
+  g_variant_get(sr, "(&o)", &sess);
+  std::string session = sess ? sess : "";
+  g_variant_unref(sr);
+
+  auto before = pipewire_node_ids();
+  GVariantBuilder b;
+  g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+  GVariant* mr = call(session.c_str(), "org.gnome.Mutter.ScreenCast.Session", "RecordMonitor",
+                      g_variant_new("(sa{sv})", "", &b), G_VARIANT_TYPE("(o)"));
+  if (!mr) { g_object_unref(conn); return ""; }
+  g_variant_unref(mr);
+  GVariant* st = call(session.c_str(), "org.gnome.Mutter.ScreenCast.Session", "Start",
+                      g_variant_new("()"), G_VARIANT_TYPE("()"));
+  if (st) g_variant_unref(st);
+  g_usleep(400000);
+
+  unsigned node = 0;
+  for (unsigned id : pipewire_node_ids())
+    if (!before.count(id)) node = id;
+
+  std::string result;
+  if (node) {
+    gchar* tmpl = g_build_filename(g_get_tmp_dir(), "wiki-record-mutter-XXXXXX", nullptr);
+    int fd = g_mkstemp(tmpl);
+    if (fd >= 0) close(fd);
+    std::string path = tmpl;
+    gchar* esc = g_strescape(path.c_str(), nullptr);
+    gchar* desc = g_strdup_printf(
+        "pipewiresrc path=%u num-buffers=1 ! videoconvert ! pngenc ! filesink location=\"%s\"",
+        node, esc);
+    GError* pe = nullptr;
+    GstElement* pipe = gst_parse_launch(desc, &pe);
+    g_clear_error(&pe);
+    g_free(desc);
+    g_free(esc);
+    if (pipe) {
+      GstBus* bus = gst_element_get_bus(pipe);
+      gst_element_set_state(pipe, GST_STATE_PLAYING);
+      GstMessage* m = gst_bus_timed_pop_filtered(
+          bus, 6 * GST_SECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+      if (m) gst_message_unref(m);
+      gst_element_set_state(pipe, GST_STATE_NULL);
+      gst_object_unref(bus);
+      gst_object_unref(pipe);
+      struct stat st2 {};
+      if (g_stat(path.c_str(), &st2) == 0 && st2.st_size > 0) result = path;
+    }
+    if (result.empty()) g_remove(path.c_str());
+    g_free(tmpl);
+  }
+
+  GVariant* stop = call(session.c_str(), "org.gnome.Mutter.ScreenCast.Session", "Stop",
+                        g_variant_new("()"), G_VARIANT_TYPE("()"));
+  if (stop) g_variant_unref(stop);
+  g_object_unref(conn);
+  return result;
+}
+
+}  // namespace
+
 std::string portal_screenshot(std::string& err) {
   GError* e = nullptr;
   GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &e);
@@ -232,13 +403,14 @@ std::string portal_screenshot(std::string& err) {
     return "";
   }
   GVariant* res = nullptr;
+  std::string parent = parent_window_identifier();
   bool ok = portal_request(conn, "org.freedesktop.portal.Screenshot", "Screenshot",
                            [&](const std::string& tok) {
     GVariantBuilder b;
     g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&b, "{sv}", "handle_token", g_variant_new_string(tok.c_str()));
     g_variant_builder_add(&b, "{sv}", "interactive", g_variant_new_boolean(FALSE));
-    return g_variant_new("(sa{sv})", "", &b);
+    return g_variant_new("(sa{sv})", parent.c_str(), &b);
   }, &res, err, 60);
   std::string out;
   if (ok) {
@@ -251,6 +423,8 @@ std::string portal_screenshot(std::string& err) {
     g_variant_unref(res);
   }
   g_object_unref(conn);
+  if (out.empty()) out = mutter_grab_screenshot();
+  if (!out.empty()) err.clear();
   return out;
 }
 
